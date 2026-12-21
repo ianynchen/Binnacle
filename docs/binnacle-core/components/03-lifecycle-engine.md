@@ -43,13 +43,16 @@ rows — a pending item never changes any status (I-4).
 
 ## Acts (each = one store transaction, I-1)
 
+Every relation a recording declares to an earlier decision executes in the
+recording's transaction. A relation kind added later follows the same rule.
+
 | Act | Who may | Effect |
 |---|---|---|
-| record | any actor | decision row + `recorded` transition (+ immediate ST-target supersede links; LT-target claims → queue). Same-id retry: hash-identical no-op, divergent `IdempotencyConflict` |
-| record_long_term | human | LT row + `recorded` + `promoted` transitions (FR-4.4); declared `supersedes`/`supplements` execute in the same tx under supersede/supplement rules (FR-1.4), a refusal rolls back all |
+| record | any actor | decision row + `recorded` transition (+ immediate ST-target supersede links; LT-target claims → queue; declared `partially_supersedes` inline under `partially_supersede`'s rules, an agent on an LT target is refused, nothing queued). Same-id retry: hash-identical no-op, divergent `IdempotencyConflict` |
+| record_long_term | human | LT row + `recorded` + `promoted` transitions (FR-4.4); declared `supersedes`/`supplements`/`partially_supersedes` execute in the same tx under supersede/supplement/partially_supersede rules (FR-1.4), a refusal rolls back all |
 | recommend | any actor | queue item + `recommended` transition |
 | promote (verbatim) | human | LT copy + `PROMOTED_FROM` link + pending-supersede execution + source→`promoted` + queue resolve + transitions |
-| promote_refined | human | as promote, but LT row = human-authored content, ≥1 sources each linked+`promoted`; transitions carry `refined: true` (FR-4.6); declared `supersedes`/`supplements` of the refined row execute in the same tx under supersede/supplement rules (FR-1.4), a refusal rolls back all |
+| promote_refined | human | as promote, but LT row = human-authored content, ≥1 sources each linked+`promoted`; transitions carry `refined: true` (FR-4.6); declared `supersedes`/`supplements`/`partially_supersedes` of the refined row execute in the same tx under supersede/supplement/partially_supersede rules (FR-1.4), a refusal rolls back all |
 | decline | human | source→`not_promoted` + queue resolve + transition with reason |
 | discard | recorder-of-own-ST or human | →`discarded` + transition (FR-3.3) + auto-`voided` resolution of open queue items |
 | supersede | actor; human AND long_term successor required if target is long_term (FR-5.2a) | link + target→`superseded` + transitions on both + auto-`voided` resolution of the target's open queue items |
@@ -69,6 +72,15 @@ rows — a pending item never changes any status (I-4).
   on all touched decisions; queue resolutions use the guarded conditional
   UPDATE. Status writes always carry `new_status` in the transition (the
   computable fold).
+- **Lock rule**: a transaction takes every decision-row lock it needs in ONE
+  sorted `lock_decisions` call, before its first write that references those rows
+  (a queue, link, transition, ref or embedding insert takes `FOR KEY SHARE` on the
+  decision it names, which conflicts with `FOR UPDATE`). `promote` and
+  `promote_refined` include the targets of the source's pending supersede claims:
+  the claims are read before the lock, read again under it (where they cannot
+  change), and a target outside the locked set ends the transaction (nothing was
+  written) and restarts it with the larger set. The discovery sweep and the
+  embedding backfill lock every decision they write against in one call first.
 - **Legality**: each act validates the current status against the machine
   (`InvalidTransition` names both states). The status it writes goes through the
   store's paired `apply_transition` only.

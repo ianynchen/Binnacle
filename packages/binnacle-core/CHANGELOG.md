@@ -4,10 +4,29 @@ All notable changes to `binnacle-core` are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/) and
 [SemVer](https://semver.org/).
 
-## [0.6.1] - 2026-12-21
+## [0.7.0] - 2026-12-21
+
+### Added
+
+- `NewDecision.partially_supersedes: list[DeclaredPartialReplacement]` (new public
+  type `DeclaredPartialReplacement(target, part)`): a recording declares a partial
+  replacement (FR-1.4, FR-3.1a) of an earlier decision, executed in the
+  recording's own transaction by `record`, `record_long_term` and
+  `promote_refined`, under exactly `partially_supersede`'s rules. A long-term
+  target needs a human actor (an agent is refused with `AuthorityViolation`; the
+  queue cannot carry `part`, so nothing is queued); a missing target
+  (`DecisionNotFound`) or a claim FR-3.1b refuses (`InvalidTransition`) rolls the
+  whole recording back. The field enters `content_hash()` only when not empty, so
+  every existing decision keeps its hash (FR-1.6).
 
 ### Fixed
 
+- Deadlock paths: `promote` and `promote_refined` now lock the source, its pending
+  supersede claim targets and the declared targets in ONE sorted call (a claim
+  filed by the discovery sweep between the read and the lock restarts the
+  transaction with the larger set); the discovery sweep and the embedding
+  backfill lock every decision they write against in one sorted call before
+  their first write.
 - `record_long_term` (FR-4.4) and `promote_refined` (FR-4.6) now execute the
   `supersedes=` / `supplements=` declared on the new long-term decision (FR-1.4)
   in the same transaction, under the rules of `supersede` / `supplement`

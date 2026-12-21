@@ -2,7 +2,7 @@
 
 from dataclasses import asdict
 from datetime import UTC, datetime
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from pydantic import ValidationError
@@ -24,6 +24,7 @@ from binnacle_core.domain.models import (
     CandidatePair,
     CompactDecision,
     Decision,
+    DeclaredPartialReplacement,
     Link,
     NewDecision,
     OptionConsidered,
@@ -341,6 +342,50 @@ class TestNewDecision:
         )
         assert old_id in decision.supersedes
         assert related_id in decision.supplements
+
+    def test_content_hash_is_unchanged_without_partially_supersedes(self) -> None:
+        """FR-1.6: the hash is the stored idempotency key, so a decision that
+        declares no partial replacement must hash to the value it had before the
+        field existed (computed on 0.6.0, head 50f2ff4)."""
+        nd = NewDecision(
+            domain="eng",
+            scenario="s",
+            outcome="o",
+            reasoning="r",
+            source="src",
+            supersedes=[UUID(int=1)],
+            supplements=[UUID(int=2)],
+        )
+        assert nd.content_hash() == (
+            "a8debd4d219c370f7cd6636d2fbd5872e0dbafc614f0c51dabaab40aa29c27c3"
+        )
+
+    def test_content_hash_covers_partially_supersedes_when_present(self) -> None:
+        base: dict[str, object] = {
+            "domain": "eng",
+            "scenario": "s",
+            "outcome": "o",
+            "reasoning": "r",
+            "source": "src",
+        }
+        target = UUID(int=3)
+        without = NewDecision(**base)  # type: ignore[arg-type]
+        one = NewDecision(
+            **base,  # type: ignore[arg-type]
+            partially_supersedes=[DeclaredPartialReplacement(target=target, part="a")],
+        )
+        other_part = NewDecision(
+            **base,  # type: ignore[arg-type]
+            partially_supersedes=[DeclaredPartialReplacement(target=target, part="b")],
+        )
+        assert len({without.content_hash(), one.content_hash(), other_part.content_hash()}) == 3
+
+    def test_declared_partial_replacement_strips_part_and_refuses_blank(self) -> None:
+        stored = DeclaredPartialReplacement(target=UUID(int=3), part="  the cache ruling \n")
+        assert stored.part == "the cache ruling"
+        for blank in ("", "   ", "\n\t"):
+            with pytest.raises(ValidationError):
+                DeclaredPartialReplacement(target=UUID(int=3), part=blank)
 
     def test_new_decision_with_metadata(self) -> None:
         """NewDecision can include arbitrary metadata."""

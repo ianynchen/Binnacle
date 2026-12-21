@@ -38,6 +38,7 @@ import pytest
 
 from binnacle_core.adapters.postgres_store import PostgresStore
 from binnacle_core.application.lifecycle import LifecycleEngine
+from binnacle_core.application.ports import Tx
 from binnacle_core.domain.errors import (
     AuthorityViolation,
     DecisionNotFound,
@@ -48,7 +49,14 @@ from binnacle_core.domain.errors import (
     ItemNotFound,
     UnknownDomain,
 )
-from binnacle_core.domain.models import Actor, Decision, NewDecision, Transition
+from binnacle_core.domain.models import (
+    Actor,
+    Decision,
+    DeclaredPartialReplacement,
+    NewDecision,
+    QueueItem,
+    Transition,
+)
 
 HUMAN = Actor("human", "alice")
 RECORDER = Actor("agent", "meridian/recorder")
@@ -2565,3 +2573,282 @@ class TestTargeted:
         assert [t.action for t in hist.transitions[-2:]] == ["reactivated", "recommended"]
         reactivated = hist.transitions[-2]
         assert reactivated.new_status == "not_promoted"
+
+
+# ===========================================================================
+# Declared partial replacement (FR-1.4 / FR-3.1a): executes in the recording's
+# own transaction, under exactly `partially_supersede`'s rules
+# ===========================================================================
+
+
+def _partial(target: UUID, part: str = "the retry ruling") -> DeclaredPartialReplacement:
+    return DeclaredPartialReplacement(target=target, part=part)
+
+
+class TestDeclaredPartialReplacement:
+    async def test_record_long_term_links_and_reads_like_the_act(
+        self, engine: LifecycleEngine, store: PostgresStore
+    ) -> None:
+        old = await engine.record_long_term(_nd(scenario="old durable policy"), HUMAN)
+        new = await engine.record_long_term(
+            _nd(scenario="replaces one ruling", partially_supersedes=[_partial(old.decision_id)]),
+            HUMAN,
+        )
+        assert await _status(store, old.decision_id) == "current"
+        hist = await store.history(old.decision_id)
+        assert [(p.decision.decision_id, p.part) for p in hist.partial_replacers] == [
+            (new.decision_id, "the retry ruling")
+        ]
+        assert hist.successors == []
+        actions = [t.action for t in hist.transitions]
+        assert actions.count("partial_replacement_linked") == 1
+        new_hist = await store.history(new.decision_id)
+        assert [t.action for t in new_hist.transitions].count("partial_replacement_linked") == 1
+
+    async def test_record_short_term_by_agent_on_short_term_target(
+        self, engine: LifecycleEngine, store: PostgresStore
+    ) -> None:
+        old = await engine.record(_nd(scenario="old"), RECORDER)
+        new = await engine.record(
+            _nd(scenario="new", partially_supersedes=[_partial(old.decision_id)]), RECORDER
+        )
+        assert await _status(store, old.decision_id) == "current"
+        hist = await store.history(old.decision_id)
+        assert [p.decision.decision_id for p in hist.partial_replacers] == [new.decision_id]
+
+    async def test_record_by_agent_on_long_term_target_is_refused_and_rolls_back(
+        self, engine: LifecycleEngine, store: PostgresStore
+    ) -> None:
+        from uuid import uuid4
+
+        old = await engine.record_long_term(_nd(scenario="old durable policy"), HUMAN)
+        new_id = uuid4()
+        with pytest.raises(AuthorityViolation):
+            await engine.record(
+                _nd(decision_id=new_id, partially_supersedes=[_partial(old.decision_id)]),
+                RECORDER,
+            )
+        assert await store.get_decision(new_id) is None
+        assert (await store.history(old.decision_id)).partial_replacers == []
+        assert (await store.open_queue()).items == []
+
+    async def test_record_by_human_on_long_term_target(
+        self, engine: LifecycleEngine, store: PostgresStore
+    ) -> None:
+        old = await engine.record_long_term(_nd(scenario="old durable policy"), HUMAN)
+        new = await engine.record(
+            _nd(scenario="short-term note", partially_supersedes=[_partial(old.decision_id)]),
+            HUMAN,
+        )
+        hist = await store.history(old.decision_id)
+        assert [p.decision.decision_id for p in hist.partial_replacers] == [new.decision_id]
+
+    async def test_missing_target_is_refused_and_rolls_back(
+        self, engine: LifecycleEngine, store: PostgresStore
+    ) -> None:
+        from uuid import uuid4
+
+        for record in (engine.record, engine.record_long_term):
+            new_id = uuid4()
+            with pytest.raises(DecisionNotFound):
+                await record(
+                    _nd(decision_id=new_id, partially_supersedes=[_partial(uuid4())]), HUMAN
+                )
+            assert await store.get_decision(new_id) is None
+
+    async def test_superseded_target_is_accepted(
+        self, engine: LifecycleEngine, store: PostgresStore
+    ) -> None:
+        dead = await reach(engine, store, "long_term", "superseded")
+        new = await engine.record_long_term(
+            _nd(scenario="late partial", partially_supersedes=[_partial(dead.decision_id)]),
+            HUMAN,
+        )
+        assert await _status(store, dead.decision_id) == "superseded"
+        hist = await store.history(dead.decision_id)
+        assert [p.decision.decision_id for p in hist.partial_replacers] == [new.decision_id]
+
+    async def test_same_target_whole_and_partial_is_refused_and_rolls_back(
+        self, engine: LifecycleEngine, store: PostgresStore
+    ) -> None:
+        from uuid import uuid4
+
+        old = await engine.record_long_term(_nd(scenario="old durable policy"), HUMAN)
+        new_id = uuid4()
+        with pytest.raises(InvalidTransition):
+            await engine.record_long_term(
+                _nd(
+                    decision_id=new_id,
+                    supersedes=[old.decision_id],
+                    partially_supersedes=[_partial(old.decision_id)],
+                ),
+                HUMAN,
+            )
+        assert await store.get_decision(new_id) is None
+        assert await _status(store, old.decision_id) == "current"
+
+    async def test_self_replacement_is_refused(
+        self, engine: LifecycleEngine, store: PostgresStore
+    ) -> None:
+        from uuid import uuid4
+
+        new_id = uuid4()
+        with pytest.raises(InvalidTransition):
+            await engine.record(
+                _nd(decision_id=new_id, partially_supersedes=[_partial(new_id)]), RECORDER
+            )
+        assert await store.get_decision(new_id) is None
+
+    async def test_promote_refined_links_declared_partial(
+        self, engine: LifecycleEngine, store: PostgresStore
+    ) -> None:
+        source = await engine.record(_nd(scenario="short-term source"), RECORDER)
+        old = await engine.record_long_term(_nd(scenario="old durable policy"), HUMAN)
+        refined = await engine.promote_refined(
+            [source.decision_id],
+            _nd(scenario="refined", partially_supersedes=[_partial(old.decision_id)]),
+            HUMAN,
+        )
+        assert await _status(store, source.decision_id) == "promoted"
+        hist = await store.history(old.decision_id)
+        assert [p.decision.decision_id for p in hist.partial_replacers] == [refined.decision_id]
+
+    async def test_promote_refined_refused_partial_rolls_back_all(
+        self, engine: LifecycleEngine, store: PostgresStore
+    ) -> None:
+        from uuid import uuid4
+
+        source = await engine.record(_nd(scenario="short-term source"), RECORDER)
+        refined_id = uuid4()
+        with pytest.raises(DecisionNotFound):
+            await engine.promote_refined(
+                [source.decision_id],
+                _nd(decision_id=refined_id, partially_supersedes=[_partial(uuid4())]),
+                HUMAN,
+            )
+        assert await _status(store, source.decision_id) == "current"
+        assert await store.get_decision(refined_id) is None
+
+
+# ===========================================================================
+# The lock rule: one sorted `lock_decisions` call per transaction takes every
+# decision row the act needs, before its first write that references them
+# ===========================================================================
+
+
+class _SpyStore(PostgresStore):
+    """Records, per transaction, the ids of every `lock_decisions` call, and can
+    run a hook right after the FIRST `open_items_for` read — the window between
+    an unlocked read and the lock."""
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.lock_calls: list[tuple[Tx, list[UUID]]] = []
+        self.after_first_items_read: Callable[[], Awaitable[None]] | None = None
+
+    async def lock_decisions(self, tx: Tx, ids: Any) -> Any:
+        self.lock_calls.append((tx, list(ids)))
+        return await super().lock_decisions(tx, ids)
+
+    async def open_items_for(self, tx: Tx, decision_id: UUID) -> list[QueueItem]:
+        items = await super().open_items_for(tx, decision_id)
+        hook, self.after_first_items_read = self.after_first_items_read, None
+        if hook is not None:
+            await hook()
+        return items
+
+    def first_lock_of_last_tx(self) -> list[UUID]:
+        last_tx = self.lock_calls[-1][0]
+        return next(ids for tx, ids in self.lock_calls if tx is last_tx)
+
+
+@pytest.fixture()
+async def spy(pg_dsn: str, scratch_schema: str, store: PostgresStore) -> AsyncIterator[_SpyStore]:
+    s = _SpyStore(dsn=pg_dsn, schema_name=scratch_schema, embedding_dim=768)
+    yield s
+    await s.aclose()
+
+
+class TestClaimTargetsAreLockedInOneCall:
+    async def _file_claim(self, store: PostgresStore, source_id: UUID, target_id: UUID) -> None:
+        async def file() -> None:
+            async with store.transaction() as tx:
+                await store.enqueue(tx, "supersede", source_id, target_id, RECORDER, None, None)
+
+        # A filing that must wait for a row lock the act already holds means the
+        # read ran under the lock, not in the window before it: fail, never hang.
+        await asyncio.wait_for(file(), timeout=5)
+
+    async def test_promote_refined_locks_a_late_claim_target_in_the_sorted_set(
+        self, spy: _SpyStore, store: PostgresStore
+    ) -> None:
+        engine = LifecycleEngine(spy)
+        source = await engine.record(_nd(scenario="short-term source"), RECORDER)
+        late_target = await engine.record_long_term(_nd(scenario="late claim target"), HUMAN)
+
+        async def file_late_claim() -> None:
+            await self._file_claim(store, source.decision_id, late_target.decision_id)
+
+        spy.after_first_items_read = file_late_claim
+        refined = await engine.promote_refined([source.decision_id], _nd(scenario="refined"), HUMAN)
+
+        assert late_target.decision_id in spy.first_lock_of_last_tx()
+        assert await _status(store, late_target.decision_id) == "superseded"
+        links = (await store.history(late_target.decision_id)).links
+        assert [link.from_id for link in links if link.kind == "SUPERSEDES"] == [
+            refined.decision_id
+        ]
+
+    async def test_promote_locks_a_late_claim_target_in_the_sorted_set(
+        self, spy: _SpyStore, store: PostgresStore
+    ) -> None:
+        engine = LifecycleEngine(spy)
+        source = await engine.record(_nd(scenario="short-term source"), RECORDER)
+        late_target = await engine.record_long_term(_nd(scenario="late claim target"), HUMAN)
+        item_id = await engine.recommend(source.decision_id, RECORDER, "promote me")
+        assert item_id is not None
+
+        async def file_late_claim() -> None:
+            await self._file_claim(store, source.decision_id, late_target.decision_id)
+
+        spy.after_first_items_read = file_late_claim
+        await engine.promote(item_id, HUMAN)
+
+        assert late_target.decision_id in spy.first_lock_of_last_tx()
+        assert await _status(store, late_target.decision_id) == "superseded"
+
+    async def test_promote_locks_source_and_known_claim_targets_in_one_call(
+        self, spy: _SpyStore, store: PostgresStore
+    ) -> None:
+        engine = LifecycleEngine(spy)
+        target = await engine.record_long_term(_nd(scenario="claim target"), HUMAN)
+        source = await engine.record(
+            _nd(scenario="source", supersedes=[target.decision_id]), RECORDER
+        )
+        item_id = await engine.recommend(source.decision_id, RECORDER, "promote me")
+        assert item_id is not None
+        await engine.promote(item_id, HUMAN)
+        assert {source.decision_id, target.decision_id} <= set(spy.first_lock_of_last_tx())
+
+    async def test_record_locks_declared_partial_target_with_the_others(
+        self, spy: _SpyStore
+    ) -> None:
+        engine = LifecycleEngine(spy)
+        a = await engine.record(_nd(scenario="a"), RECORDER)
+        b = await engine.record(_nd(scenario="b"), RECORDER)
+        c = await engine.record(_nd(scenario="c"), RECORDER)
+        new = await engine.record(
+            _nd(
+                scenario="new",
+                supersedes=[a.decision_id],
+                supplements=[b.decision_id],
+                partially_supersedes=[_partial(c.decision_id)],
+            ),
+            RECORDER,
+        )
+        assert set(spy.first_lock_of_last_tx()) == {
+            new.decision_id,
+            a.decision_id,
+            b.decision_id,
+            c.decision_id,
+        }
