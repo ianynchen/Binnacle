@@ -265,9 +265,18 @@ class LifecycleEngine:
             msg = "promote_refined requires at least one source"
             raise ValueError(msg)
         async with self._store.transaction() as tx:
-            # Sources + declared targets in ONE sorted call (deadlock: see `record`).
+            # Sources + declared targets + the sources' pending-claim targets in
+            # ONE sorted call (deadlock: see `record`); a source's open supersede
+            # items are filed at record time only, so the set can only shrink
+            # between this read and the lock, and an extra lock is harmless.
+            claim_ids = [
+                item.target_id
+                for source_id in ids
+                for item in await self._store.open_items_for(tx, source_id)
+                if item.kind == "supersede" and item.target_id is not None
+            ]
             locked = await self._store.lock_decisions(
-                tx, [*ids, *refined.supersedes, *refined.supplements]
+                tx, [*ids, *refined.supersedes, *refined.supplements, *claim_ids]
             )
             for source_id in ids:
                 row = _require(locked, source_id)

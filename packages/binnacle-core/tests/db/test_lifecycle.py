@@ -2187,10 +2187,24 @@ class TestTargeted:
         self, engine: LifecycleEngine, store: PostgresStore
     ) -> None:
         lt_old = await engine.record_long_term(_nd(scenario="old durable policy"), HUMAN)
+        other = await engine.record(_nd(scenario="unrelated candidate"), RECORDER)
+        async with store.transaction() as tx:
+            item_id = await store.enqueue(
+                tx, "link", lt_old.decision_id, other.decision_id, RECORDER, "maybe related", 0.5
+            )
+        assert item_id is not None
         new = await engine.record_long_term(
             _nd(scenario="new durable policy", supersedes=[lt_old.decision_id]), HUMAN
         )
         assert await _status(store, lt_old.decision_id) == "superseded"
+        with pytest.raises(ItemAlreadyResolved):
+            await engine.apply_item(item_id, HUMAN)
+        voided = {
+            t.payload["item_id"]
+            for t in (await store.history(lt_old.decision_id)).transitions
+            if t.action == "voided" and t.payload is not None
+        }
+        assert item_id in voided
         hist = await store.history(lt_old.decision_id)
         links = [link for link in hist.links if link.kind == "SUPERSEDES"]
         assert [(link.from_id, link.to_id) for link in links] == [
@@ -2236,7 +2250,7 @@ class TestTargeted:
         assert await store.get_decision(new_id) is None
 
     async def test_record_long_term_identical_retry_with_declared_relations(
-        self, engine: LifecycleEngine
+        self, engine: LifecycleEngine, store: PostgresStore
     ) -> None:
         from uuid import uuid4
 
@@ -2244,8 +2258,11 @@ class TestTargeted:
         fixed_id = uuid4()
         nd = _nd(decision_id=fixed_id, scenario="new", supersedes=[lt_old.decision_id])
         first = await engine.record_long_term(nd, HUMAN)
+        before = [len((await store.history(i)).transitions) for i in (lt_old.decision_id, fixed_id)]
         second = await engine.record_long_term(nd, HUMAN)
         assert first.decision_id == second.decision_id == fixed_id
+        after = [len((await store.history(i)).transitions) for i in (lt_old.decision_id, fixed_id)]
+        assert after == before
 
     async def test_promote_refined_executes_declared_relations(
         self, engine: LifecycleEngine, store: PostgresStore
@@ -2311,6 +2328,7 @@ class TestTargeted:
         assert [(link.from_id, link.to_id) for link in links] == [
             (refined.decision_id, lt_old.decision_id)
         ]
+        assert [t.action for t in hist.transitions].count("superseded") == 1
 
     async def test_cross_tier_supersede_refused_short_term_old_long_term_new(
         self, engine: LifecycleEngine, store: PostgresStore
