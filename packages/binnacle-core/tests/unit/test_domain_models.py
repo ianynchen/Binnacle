@@ -387,6 +387,21 @@ class TestNewDecision:
             with pytest.raises(ValidationError):
                 DeclaredPartialReplacement(target=UUID(int=3), part=blank)
 
+    def test_same_partially_supersedes_target_twice_is_refused(self) -> None:
+        target = UUID(int=3)
+        with pytest.raises(ValueError, match="a target appears twice in partially_supersedes"):
+            NewDecision(
+                domain="eng",
+                scenario="s",
+                outcome="o",
+                reasoning="r",
+                source="src",
+                partially_supersedes=[
+                    DeclaredPartialReplacement(target=target, part="a"),
+                    DeclaredPartialReplacement(target=target, part="b"),
+                ],
+            )
+
     def test_new_decision_with_metadata(self) -> None:
         """NewDecision can include arbitrary metadata."""
         decision = NewDecision(

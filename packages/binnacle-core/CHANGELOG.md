@@ -21,10 +21,17 @@ All notable changes to `binnacle-core` are documented here. Format follows
 
 ### Fixed
 
+- `resolve_conflict(refined=...)` now executes the relations declared on `refined`
+  (FR-1.4) in the same transaction, after superseding the two sides; the declared
+  targets are locked with the sides in one sorted call. A refused relationship
+  refuses the whole resolution.
+- `NewDecision` refuses the same target twice in `partially_supersedes`
+  (`ValueError`); the second link used to be dropped while its transitions were
+  still written.
 - Deadlock paths: `promote` and `promote_refined` now lock the source, its pending
   supersede claim targets and the declared targets in ONE sorted call (a claim
-  filed by the discovery sweep between the read and the lock restarts the
-  transaction with the larger set); the discovery sweep and the embedding
+  found under the lock outside the set restarts the transaction with the larger
+  set); the discovery sweep and the embedding
   backfill lock every decision they write against in one sorted call before
   their first write.
 - `record_long_term` (FR-4.4) and `promote_refined` (FR-4.6) now execute the

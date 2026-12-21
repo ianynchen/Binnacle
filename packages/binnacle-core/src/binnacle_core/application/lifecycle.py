@@ -654,7 +654,9 @@ class LifecycleEngine:
           across tiers other than promotion). No acyclicity check is needed
           for the same-tier case, since the refined decision is a freshly
           minted id with no existing links this transaction (same reasoning
-          as `_execute_pending_claims`'s long-term copy).
+          as `_execute_pending_claims`'s long-term copy). The relations
+          declared on `refined` (FR-1.4) execute in the same transaction, after
+          the two sides, under the same rules as `record_long_term`'s.
         - **neither** (`reason` required): the conflict is accepted as a
           standing, unresolved relationship rather than adjudicated — inserts
           a `CONFLICTS_WITH` link between the two decisions and a
@@ -680,6 +682,9 @@ class LifecycleEngine:
             DecisionNotFound: the item's decision or target does not exist.
             UnknownDomain: `refined.domain` is not registered.
             InactiveDomain: `refined.domain` is registered but deactivated.
+            (also, on the `refined` path: `DecisionNotFound`, `InvalidTransition`
+            for a declared relation that is missing or refused — the whole
+            resolution rolls back.)
         """
         if actor.kind != "human":
             msg = "resolve_conflict requires a human actor"
@@ -692,9 +697,10 @@ class LifecycleEngine:
             raise InvalidResolution(msg)
 
         peeked = await self._peek_item(item_id)
+        declared_ids = _declared_target_ids(refined) if refined is not None else []
         async with self._store.transaction() as tx:
             if peeked is not None:
-                ids = [peeked.item.decision_id]
+                ids = [peeked.item.decision_id, *declared_ids]
                 if peeked.item.target_id is not None:
                     ids.append(peeked.item.target_id)
                 await self._store.lock_decisions(tx, ids)
@@ -706,7 +712,7 @@ class LifecycleEngine:
             # Both sides, batched in one call (deadlock-avoidance, same reason
             # as every other multi-decision act) -- for the `refined` path
             # these are also the only "refined targets" that need locking.
-            locked = await self._store.lock_decisions(tx, [side_a, side_b])
+            locked = await self._store.lock_decisions(tx, [side_a, side_b, *declared_ids])
             row_a = _require(locked, side_a)
             row_b = _require(locked, side_b)
 
@@ -791,6 +797,13 @@ class LifecycleEngine:
                         tx, refined_decision.decision_id, side_id, actor, item_id=item_id
                     )
                     await self._void_open_items(tx, side_id, actor)
+                if outcome != "exists_identical":
+                    # After the sides: a declared `supersedes` of a side is then
+                    # skipped (already superseded by this very act), not repeated.
+                    locked[refined_decision.decision_id] = refined_row
+                    await self._execute_declared_relations(
+                        tx, refined_decision.decision_id, refined, actor, locked
+                    )
                 return
 
             # Accept: neither winner nor refinement -- acknowledge as a
@@ -1156,17 +1169,16 @@ class LifecycleEngine:
         references those rows (a queue/link/transition insert takes `FOR KEY
         SHARE` on them, which conflicts with `FOR UPDATE`).
 
-        The claim targets are read twice: once before the lock, to build the
-        set; once under it, where they cannot change (a claim is filed by an
-        insert that needs a key-share on the locked source). Returns the locked
-        rows and the targets that second read found outside the set — the
+        The claim targets are read under the lock, where they cannot change (a
+        claim is filed by an insert that needs a key-share on the locked
+        source). Returns the locked rows and the targets outside the set — the
         caller must then end this transaction (nothing was written) and start
         it again with `claim_targets` grown by them, because taking more locks
         in a second call could deadlock against an act locking the same rows
-        sorted. `_execute_pending_claims` then finds every target already held."""
-        known = claim_targets | await self._claim_targets(tx, source_ids)
-        locked = await self._store.lock_decisions(tx, [*source_ids, *extra_ids, *known])
-        return locked, await self._claim_targets(tx, source_ids) - known
+        sorted. A source with a claim therefore costs one restart.
+        `_execute_pending_claims` then finds every target already held."""
+        locked = await self._store.lock_decisions(tx, [*source_ids, *extra_ids, *claim_targets])
+        return locked, await self._claim_targets(tx, source_ids) - claim_targets
 
     async def _execute_declared_relations(
         self, tx: Tx, new_id: UUID, nd: NewDecision, actor: Actor, locked: dict[UUID, DecisionRow]

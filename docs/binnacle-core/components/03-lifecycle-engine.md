@@ -60,7 +60,7 @@ recording's transaction. A relation kind added later follows the same rule.
 | supplement | actor; human if target is long_term | link + `supplement_linked` transitions; NO status change (FR-5.3) |
 | archive / reactivate | engine (sweep) / any-on-own, human-on-any | status flip + transition |
 | apply-item | human (always, since suggested links/supersedes may touch LT) | executes the suggested link/supersede + queue resolve + transitions (`payload.item_id`); refuses `conflict` items (`InvalidTransition` pointing to resolve-conflict) |
-| resolve-conflict | human (always) | `conflict` item only; exactly one of: winner_id (same-tier: supersede winner over loser, full existing supersede rules; LT winner/ST loser: discard the loser instead; ST winner/LT loser: refused, `InvalidResolution` → `promote_refined`) / refined (same-tier: new decision supersedes both sides, long-term when that shared tier is; mixed-tier: refused, `InvalidResolution` → `promote_refined`) / neither+reason (CONFLICTS_WITH link + `conflict_accepted` transitions on both, no status change) + queue resolve |
+| resolve-conflict | human (always) | `conflict` item only; exactly one of: winner_id (same-tier: supersede winner over loser, full existing supersede rules; LT winner/ST loser: discard the loser instead; ST winner/LT loser: refused, `InvalidResolution` → `promote_refined`) / refined (same-tier: new decision supersedes both sides, long-term when that shared tier is, its declared `supersedes`/`supplements`/`partially_supersedes` execute in the same tx after the sides (FR-1.4; a refusal rolls back all, a declared side is not superseded twice), declared targets locked with the two sides in one call; mixed-tier: refused, `InvalidResolution` → `promote_refined`) / neither+reason (CONFLICTS_WITH link + `conflict_accepted` transitions on both, no status change) + queue resolve |
 | dismiss-item | human | queue resolve as dismissed + transition; record untouched (works on `conflict` items too — a false positive) |
 
 ## Enforcement mechanics
@@ -77,9 +77,9 @@ recording's transaction. A relation kind added later follows the same rule.
   (a queue, link, transition, ref or embedding insert takes `FOR KEY SHARE` on the
   decision it names, which conflicts with `FOR UPDATE`). `promote` and
   `promote_refined` include the targets of the source's pending supersede claims:
-  the claims are read before the lock, read again under it (where they cannot
-  change), and a target outside the locked set ends the transaction (nothing was
-  written) and restarts it with the larger set. The discovery sweep and the
+  the claims are read under the lock (where they cannot change), and a target
+  outside the locked set ends the transaction (nothing was written) and restarts
+  it with the larger set. The discovery sweep and the
   embedding backfill lock every decision they write against in one call first.
 - **Legality**: each act validates the current status against the machine
   (`InvalidTransition` names both states). The status it writes goes through the

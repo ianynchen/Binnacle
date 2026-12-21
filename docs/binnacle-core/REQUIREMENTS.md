@@ -272,7 +272,10 @@ policy.
     is long-term). A mixed-tier pair is refused the same way as the winner
     path above — `InvalidResolution` pointing at `promote_refined` — since
     there is no mechanism for one decision to consolidate across tiers other
-    than promotion.
+    than promotion. Relationships declared on the refined decision (FR-1.4)
+    execute in the same atomic act, under the rules of FR-5.2a / FR-5.3 / FR-3.1a;
+    a refused relationship refuses the whole resolution, and a declared
+    `supersedes` of one of the two sides is not applied twice.
   - **acceptance** as a standing `CONFLICTS_WITH` relationship (no status
     change on either side, a reason required) — the FR-5.3 "meaning is
     resolved by the reader" stance applied to conflicts that are real but not

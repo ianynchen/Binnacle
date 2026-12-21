@@ -145,6 +145,18 @@ class NewDecision(BaseModel):
             raise ValueError(msg)
         return v
 
+    @field_validator("partially_supersedes")
+    @classmethod
+    def validate_partial_targets_unique(
+        cls, v: list[DeclaredPartialReplacement]
+    ) -> list[DeclaredPartialReplacement]:
+        """One part per target: a second link to the same target would be dropped
+        by the links table while its transitions were still written."""
+        if len({p.target for p in v}) != len(v):
+            msg = "a target appears twice in partially_supersedes"
+            raise ValueError(msg)
+        return v
+
     def content_hash(self) -> str:
         """Compute SHA256 hash of canonical JSON of content fields.
 
