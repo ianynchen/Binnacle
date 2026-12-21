@@ -2962,6 +2962,25 @@ class TestResolveConflictRefinedDeclaredRelations:
             item_id
         ]
 
+    async def test_partial_replacement_of_a_side_is_refused(
+        self, engine: LifecycleEngine, store: PostgresStore
+    ) -> None:
+        """The resolution replaces both sides whole, so "replaces part of side
+        a" cannot also be true (FR-3.1b); the whole resolution rolls back."""
+        from uuid import uuid4
+
+        a, b, item_id = await self._conflict(engine, store)
+        refined_id = uuid4()
+        with pytest.raises(InvalidTransition):
+            await engine.resolve_conflict(
+                item_id,
+                HUMAN,
+                refined=_nd(decision_id=refined_id, partially_supersedes=[_partial(a.decision_id)]),
+            )
+        assert await store.get_decision(refined_id) is None
+        assert await _status(store, a.decision_id) == "current"
+        assert await _status(store, b.decision_id) == "current"
+
     async def test_short_term_refined_declaring_a_long_term_supersede_is_refused(
         self, engine: LifecycleEngine, store: PostgresStore
     ) -> None:
