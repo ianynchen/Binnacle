@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 # Type aliases
 ActorKind = Literal["human", "agent", "engine"]
@@ -93,6 +93,28 @@ class OptionConsidered(BaseModel):
     why_rejected: str
 
 
+class DeclaredPartialReplacement(BaseModel):
+    """A partial replacement declared on a recording (FR-1.4, FR-3.1a): the new
+    decision replaces only `part` of `target`. `part` is stripped at the edges
+    and may not be blank — the value validated is the value stored, as in
+    `Binnacle.partially_supersede`."""
+
+    model_config = ConfigDict(frozen=True)
+
+    target: UUID
+    part: str
+
+    @field_validator("part")
+    @classmethod
+    def validate_part(cls, v: str) -> str:
+        """Strip the part and refuse one that names nothing."""
+        v = v.strip()
+        if not v:
+            msg = "part must name the replaced ruling; a blank part makes the link unreadable"
+            raise ValueError(msg)
+        return v
+
+
 class NewDecision(BaseModel):
     """A new decision record to be stored."""
 
@@ -111,6 +133,7 @@ class NewDecision(BaseModel):
     refs: list[Ref] = Field(default_factory=list)
     supersedes: list[UUID] = Field(default_factory=list)
     supplements: list[UUID] = Field(default_factory=list)
+    partially_supersedes: list[DeclaredPartialReplacement] = Field(default_factory=list)
     metadata: dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("confidence")
@@ -122,12 +145,34 @@ class NewDecision(BaseModel):
             raise ValueError(msg)
         return v
 
+    @field_validator("partially_supersedes")
+    @classmethod
+    def validate_partial_targets_unique(
+        cls, v: list[DeclaredPartialReplacement]
+    ) -> list[DeclaredPartialReplacement]:
+        """One part per target: a second link to the same target would be dropped
+        by the links table while its transitions were still written."""
+        if len({p.target for p in v}) != len(v):
+            msg = "a target appears twice in partially_supersedes"
+            raise ValueError(msg)
+        return v
+
+    @model_validator(mode="after")
+    def validate_no_whole_and_partial_on_one_target(self) -> "NewDecision":
+        """A target cannot be replaced whole and in part by one decision (FR-3.1b)."""
+        if set(self.supersedes) & {p.target for p in self.partially_supersedes}:
+            msg = "a target appears in both supersedes and partially_supersedes"
+            raise ValueError(msg)
+        return self
+
     def content_hash(self) -> str:
         """Compute SHA256 hash of canonical JSON of content fields.
 
         Content fields include: domain, scenario, outcome, reasoning, options_considered,
         consequences, confidence, decided_at, valid_from, valid_until, refs, supersedes,
-        supplements, source. Excluded: metadata, decision_id.
+        supplements, source, and — only when not empty, so a decision that never
+        declares one keeps the hash it had before the field existed (FR-1.6) —
+        partially_supersedes. Excluded: metadata, decision_id.
 
         Returns:
             Hex-encoded SHA256 hash
@@ -163,6 +208,11 @@ class NewDecision(BaseModel):
             "supersedes": sorted(str(uuid) for uuid in self.supersedes),
             "supplements": sorted(str(uuid) for uuid in self.supplements),
         }
+        if self.partially_supersedes:
+            content["partially_supersedes"] = sorted(
+                [{"target": str(p.target), "part": p.part} for p in self.partially_supersedes],
+                key=lambda p: (p["target"], p["part"]),
+            )
 
         # Canonical JSON: sorted keys, compact output
         canonical_json = json.dumps(content, sort_keys=True, separators=(",", ":"))

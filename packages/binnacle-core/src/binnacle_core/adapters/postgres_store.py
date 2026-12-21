@@ -596,6 +596,15 @@ class PostgresStore:
             raise ItemAlreadyResolved(msg)
         return _row_to_queue_item(row)
 
+    async def get_open_item(self, item_id: int) -> QueueItem | None:
+        async with self._read_conn() as conn:
+            cur = await conn.execute(
+                f"SELECT * FROM {self._schema}.queue WHERE item_id = %s AND NOT resolved",
+                (item_id,),
+            )
+            row = await cur.fetchone()
+        return _row_to_queue_item(row) if row is not None else None
+
     async def open_items_for(self, tx: Tx, decision_id: UUID) -> list[QueueItem]:
         conn = self._conn(tx)
         cur = await conn.execute(

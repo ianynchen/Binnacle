@@ -4,6 +4,46 @@ All notable changes to `binnacle-core` are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/) and
 [SemVer](https://semver.org/).
 
+## [0.7.0] - 2026-12-21
+
+### Added
+
+- `NewDecision.partially_supersedes: list[DeclaredPartialReplacement]` (new public
+  type `DeclaredPartialReplacement(target, part)`): a recording declares a partial
+  replacement (FR-1.4, FR-3.1a) of an earlier decision, executed in the
+  recording's own transaction by `record`, `record_long_term` and
+  `promote_refined`, under exactly `partially_supersede`'s rules. A long-term
+  target needs a human actor (an agent is refused with `AuthorityViolation`; the
+  queue cannot carry `part`, so nothing is queued); a missing target
+  (`DecisionNotFound`) or a claim FR-3.1b refuses (`InvalidTransition`) rolls the
+  whole recording back. The field enters `content_hash()` only when not empty, so
+  every existing decision keeps its hash (FR-1.6). `NewDecision` refuses a target
+  twice in `partially_supersedes`, and a target in both `supersedes` and
+  `partially_supersedes` (`ValueError`).
+
+### Fixed
+
+- `resolve_conflict(refined=...)` now executes the relations declared on `refined`
+  (FR-1.4) in the same transaction, after superseding the two sides; the declared
+  targets are locked with the sides in one sorted call. A refused relationship
+  refuses the whole resolution.
+- The peek that lets item-first acts (`promote`, `decline`, `apply_item`,
+  `dismiss_item`, `resolve_conflict`) lock their decisions before touching the
+  queue now reads the item by id (`StorePort.get_open_item`) instead of scanning
+  the first 50 open items, so it no longer misses an item behind 50 older ones.
+- Deadlock paths: `promote` and `promote_refined` now lock the source, its pending
+  supersede claim targets and the declared targets in ONE sorted call (a claim
+  found under the lock outside the set restarts the transaction with the larger
+  set); the discovery sweep and the embedding
+  backfill lock every decision they write against in one sorted call before
+  their first write.
+- `record_long_term` (FR-4.4) and `promote_refined` (FR-4.6) now execute the
+  `supersedes=` / `supplements=` declared on the new long-term decision (FR-1.4)
+  in the same transaction, under the rules of `supersede` / `supplement`
+  (FR-5.2a / FR-5.3). Before, the declaration was stored on the row and nothing
+  executed it: no link, and the target kept its status. A refused relationship
+  (`DecisionNotFound`, `InvalidTransition`) refuses the whole act.
+
 ## [0.6.0] - 2026-11-08
 
 ### Added

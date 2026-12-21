@@ -85,6 +85,10 @@ async def backfill_embeddings(
             raise EmbeddingDimensionMismatch(msg)
 
     async with store.transaction() as tx:
+        # One sorted lock call first: each upsert takes `FOR KEY SHARE` on its
+        # decision row, so taking them one by one in backlog order could deadlock
+        # with an act that locks some of the same rows sorted.
+        await store.lock_decisions(tx, [d.decision_id for d in decisions])
         for decision, vector in zip(decisions, vectors, strict=True):
             await store.upsert_embedding(tx, decision.decision_id, vector)
     return BackfillSummary(embedded=len(decisions))
@@ -280,6 +284,12 @@ async def discover(
 
         fully_processed = True
         async with store.transaction() as tx:
+            # Every queue item takes `FOR KEY SHARE` on its decision and target
+            # rows: lock them ALL in one sorted call first (same reason as
+            # `backfill_embeddings`), not one pair at a time in suggestion order.
+            await store.lock_decisions(
+                tx, [subject_id, *(i for pair in pairs for i in (pair.decision.id, pair.other.id))]
+            )
             for pair, suggestion in zip(pairs, suggestions, strict=True):
                 kind = _QUEUE_KIND.get(suggestion.kind)
                 if kind is None:

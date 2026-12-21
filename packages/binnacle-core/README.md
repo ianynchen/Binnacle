@@ -284,8 +284,9 @@ domain raises `UnknownDomain`; into a deactivated one, `InactiveDomain`.
 freely — an identical retry (hash-compared over content, excluding
 `metadata`) is a silent no-op returning the existing decision; a *different*
 payload under the same id raises `IdempotencyConflict`. **Declaring
-relationships at write time**: `supersedes=`/`supplements=` link to
-existing decisions in the same atomic write (FR-1.4) — short-term ↔
+relationships at write time**: `supersedes=`/`supplements=`/
+`partially_supersedes=` (a list of `DeclaredPartialReplacement(target, part)`)
+link to existing decisions in the same atomic write (FR-1.4) — short-term ↔
 short-term supersession is ungated, so an agent mid-session can supersede
 its own earlier call in one step (a claim against a **long-term** decision
 instead waits as a pending claim, executed at promotion time, FR-5.2):

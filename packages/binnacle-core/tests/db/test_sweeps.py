@@ -341,6 +341,83 @@ class TestDiscoverCursor:
         assert len([i for i in open_items.items if i.item.decision_id == new]) == 1
 
 
+class _OrderSpy(PostgresStore):
+    """Records, in call order, every `lock_decisions` (with its ids), `enqueue`
+    and `upsert_embedding` the store sees."""
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.events: list[tuple[str, list[UUID]]] = []
+
+    async def lock_decisions(self, tx: Tx, ids: Sequence[UUID]) -> Any:
+        self.events.append(("lock", list(ids)))
+        return await super().lock_decisions(tx, ids)
+
+    async def enqueue(self, tx: Tx, kind: Any, decision_id: UUID, *rest: Any) -> int | None:
+        self.events.append(("enqueue", [decision_id, rest[0]]))
+        return await super().enqueue(tx, kind, decision_id, *rest)
+
+    async def upsert_embedding(self, tx: Tx, decision_id: UUID, vector: list[float]) -> None:
+        self.events.append(("embed", [decision_id]))
+        await super().upsert_embedding(tx, decision_id, vector)
+
+
+class TestSweepsLockBeforeWriting:
+    """The lock rule: a transaction that writes rows referencing several
+    decisions (a queue item takes `FOR KEY SHARE` on its decision and target)
+    first takes every one of those rows in ONE sorted `lock_decisions` call;
+    otherwise it can deadlock with an act that locks the same rows sorted."""
+
+    async def test_discover_locks_every_pair_id_before_the_first_enqueue(
+        self, pg_dsn: str, scratch_schema: str, store: PostgresStore, embedder: StubEmbedder
+    ) -> None:
+        now = datetime.now(UTC)
+        for d in (3, 2, 1):
+            await _seed(store, _decision(recorded_at=now - timedelta(days=d)))
+        await backfill_embeddings(store, embedder, DIM, batch=100)
+        spy = _OrderSpy(dsn=pg_dsn, schema_name=scratch_schema, embedding_dim=DIM)
+        try:
+            await discover(
+                spy,
+                embedder,
+                ScriptedSuggester(
+                    pair_suggestions=[Suggestion(kind="supplements", rationale="r", confidence=0.9)]
+                    * 6
+                ),
+                LifecycleEngine(spy),
+                k=5,
+                confidence_floor=0.0,
+                per_sweep_cap=100,
+                archival_age_days=90,
+                batch=100,
+            )
+        finally:
+            await spy.aclose()
+        enqueues = [i for i, (kind, _) in enumerate(spy.events) if kind == "enqueue"]
+        assert len(enqueues) == 3  # the middle decision files 1 item, the newest 2
+        for i in enqueues:
+            last_lock = next(ids for kind, ids in reversed(spy.events[:i]) if kind == "lock")
+            assert set(spy.events[i][1]) <= set(last_lock)
+        # The newest decision files two items in ONE transaction: its single
+        # lock call holds all three decisions, taken before the first of them.
+        newest_lock = next(
+            ids for kind, ids in reversed(spy.events[: enqueues[1]]) if kind == "lock"
+        )
+        assert len(set(newest_lock)) == 3
+
+    async def test_backfill_locks_every_embedded_decision_before_the_first_upsert(
+        self, pg_dsn: str, scratch_schema: str, store: PostgresStore, embedder: StubEmbedder
+    ) -> None:
+        seeded = [await _seed(store, _decision()) for _ in range(3)]
+        spy = _OrderSpy(dsn=pg_dsn, schema_name=scratch_schema, embedding_dim=DIM)
+        try:
+            await backfill_embeddings(spy, embedder, DIM, batch=100)
+        finally:
+            await spy.aclose()
+        assert spy.events[0][0] == "lock"
+        assert set(spy.events[0][1]) == set(seeded)
+
+
 class TestDiscoverCap:
     """`per_sweep_cap` bounds total enqueues for the whole sweep call: once
     hit, no further decision is even started, and the decision mid-cap is

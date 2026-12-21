@@ -75,7 +75,15 @@ policy.
   correction is a new decision that supersedes the old; junk is `discarded` (hidden
   from default reads, never removed). Physical deletion is out of scope for v1.
 - **FR-1.4** Recording MAY declare relationships at write time (`supersedes=`,
-  `supplements=` targeting existing decisions), subject to FR-5's authority rule.
+  `supplements=`, `partially_supersedes=` targeting existing decisions), subject to
+  FR-5's authority rule. `partially_supersedes` is a list of
+  `DeclaredPartialReplacement(target, part)` (FR-3.1a): `part` is stripped, and
+  blank is a validation error. Every relation a recording declares to an earlier
+  decision executes in the recording's own transaction, in the order
+  `supersedes`, `supplements`, `partially_supersedes`; a relation kind added later
+  follows the same rule. A declared partial replacement is part of the content
+  hash (FR-1.6) only when the list is not empty, so a decision that declares none
+  keeps the hash it had before the field existed.
 - **FR-1.5** The two identity axes are distinct and both required conceptually:
   `domain` (what it is about) and subject refs (what it applies to; absence = general).
   No additional `type`/`category` taxonomy fields exist.
@@ -114,7 +122,11 @@ policy.
     without one, blank and whitespace-only included. That is input validation, not
     one of FR-3.1b's refusals: an absent part makes the link unreadable rather than
     false. It leaves the target's status untouched.
-  Recorded by `partially_supersede(new_id, old_id, part, actor)`. It appends a
+  Recorded by `partially_supersede(new_id, old_id, part, actor)`, or declared on a
+  recording (`partially_supersedes=`, FR-1.4), which runs exactly the same rules
+  in the recording's transaction: a long-term target needs a human actor, and an
+  agent is refused with `AuthorityViolation` (no queue claim — the queue cannot
+  carry `part`); a refusal rolls the whole recording back. It appends a
   `partial_replacement_linked` transition that the status fold ignores, exactly as
   `supplement_linked` does (FR-5.3): the event is audited because FR-3.1 makes
   transitions the audit trail, and an unaudited lifecycle event would be a hole in
@@ -199,7 +211,9 @@ policy.
 - **FR-4.4 Direct long-term recording.** A human MAY record a decision directly into
   the long-term tier as one atomic act (semantically: record + promote, both
   transitions logged). Human-only — the gate is preserved; agents always land in
-  short-term.
+  short-term. Relationships declared on the record (FR-1.4) execute in the same
+  atomic act, under the rules of FR-5.2a / FR-5.3 / FR-3.1a; a refused
+  relationship refuses the whole act.
 - **FR-4.6 Refinement at the gate.** Instead of a verbatim copy, the promoting
   human MAY author a **refined** long-term decision from one or MORE short-term
   sources: content and scope may differ (generalized subject refs — e.g. one
@@ -210,7 +224,9 @@ policy.
   Immutability holds: sources are untouched, and the diff between source and
   refined content is permanently readable. Consolidating several related
   short-term decisions into one long-term policy is this same act with multiple
-  sources.
+  sources. Relationships declared on the refined
+  record (FR-1.4) execute in the same atomic act, under the rules of FR-5.2a /
+  FR-5.3 / FR-3.1a; a refused relationship refuses the whole act.
 - **FR-4.5 Decline is not terminal.** A `not_promoted` decision may later be
   re-recommended and promoted; the earlier decline remains visible in its transition
   log. Terminal short-term statuses are `promoted`, `superseded`, and `discarded`;
@@ -256,7 +272,13 @@ policy.
     is long-term). A mixed-tier pair is refused the same way as the winner
     path above — `InvalidResolution` pointing at `promote_refined` — since
     there is no mechanism for one decision to consolidate across tiers other
-    than promotion.
+    than promotion. Relationships declared on the refined decision (FR-1.4)
+    execute in the same atomic act, under the rules of FR-5.2a / FR-5.3 / FR-3.1a;
+    a refused relationship refuses the whole resolution, and a declared
+    `supersedes` of one of the two sides is not applied twice. Tier symmetry
+    holds: a short-term refined decision declaring `supersedes` of a long-term
+    one is refused with `InvalidTransition`, not queued as a claim as `record`
+    does.
   - **acceptance** as a standing `CONFLICTS_WITH` relationship (no status
     change on either side, a reason required) — the FR-5.3 "meaning is
     resolved by the reader" stance applied to conflicts that are real but not
