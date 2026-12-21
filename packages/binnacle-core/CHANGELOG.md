@@ -17,7 +17,9 @@ All notable changes to `binnacle-core` are documented here. Format follows
   queue cannot carry `part`, so nothing is queued); a missing target
   (`DecisionNotFound`) or a claim FR-3.1b refuses (`InvalidTransition`) rolls the
   whole recording back. The field enters `content_hash()` only when not empty, so
-  every existing decision keeps its hash (FR-1.6).
+  every existing decision keeps its hash (FR-1.6). `NewDecision` refuses a target
+  twice in `partially_supersedes`, and a target in both `supersedes` and
+  `partially_supersedes` (`ValueError`).
 
 ### Fixed
 
@@ -25,9 +27,10 @@ All notable changes to `binnacle-core` are documented here. Format follows
   (FR-1.4) in the same transaction, after superseding the two sides; the declared
   targets are locked with the sides in one sorted call. A refused relationship
   refuses the whole resolution.
-- `NewDecision` refuses the same target twice in `partially_supersedes`
-  (`ValueError`); the second link used to be dropped while its transitions were
-  still written.
+- The peek that lets item-first acts (`promote`, `decline`, `apply_item`,
+  `dismiss_item`, `resolve_conflict`) lock their decisions before touching the
+  queue now reads the item by id (`StorePort.get_open_item`) instead of scanning
+  the first 50 open items, so it no longer misses an item behind 50 older ones.
 - Deadlock paths: `promote` and `promote_refined` now lock the source, its pending
   supersede claim targets and the declared targets in ONE sorted call (a claim
   found under the lock outside the set restarts the transaction with the larger

@@ -275,7 +275,10 @@ policy.
     than promotion. Relationships declared on the refined decision (FR-1.4)
     execute in the same atomic act, under the rules of FR-5.2a / FR-5.3 / FR-3.1a;
     a refused relationship refuses the whole resolution, and a declared
-    `supersedes` of one of the two sides is not applied twice.
+    `supersedes` of one of the two sides is not applied twice. Tier symmetry
+    holds: a short-term refined decision declaring `supersedes` of a long-term
+    one is refused with `InvalidTransition`, not queued as a claim as `record`
+    does.
   - **acceptance** as a standing `CONFLICTS_WITH` relationship (no status
     change on either side, a reason required) — the FR-5.3 "meaning is
     resolved by the reader" stance applied to conflicts that are real but not

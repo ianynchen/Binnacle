@@ -28,7 +28,7 @@ Two shared act-internal helpers do the repeated wiring:
   `winner_id`/`refined` paths (on the superseded side(s)).
 """
 
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from uuid import UUID
 
 from binnacle_core.application.ports import DecisionRow, StorePort, Tx
@@ -44,7 +44,7 @@ from binnacle_core.domain.models import (
     Decision,
     DeclaredPartialReplacement,
     NewDecision,
-    QueueItemView,
+    QueueItem,
     Tier,
 )
 
@@ -224,16 +224,11 @@ class LifecycleEngine:
             msg = "promote requires a human actor"
             raise AuthorityViolation(msg)
         peeked = await self._peek_item(item_id)
-        claim_targets: set[UUID] = set()
-        while True:
+
+        async def attempt(claim_targets: set[UUID]) -> Decision:
             async with self._store.transaction() as tx:
                 if peeked is not None:
-                    _, missing = await self._lock_sources_and_claims(
-                        tx, [peeked.item.decision_id], [], claim_targets
-                    )
-                    if missing:
-                        claim_targets |= missing
-                        continue
+                    await self._lock_sources_and_claims(tx, [peeked.decision_id], [], claim_targets)
                 item = await self._store.resolve_item(tx, item_id)
                 if item.kind != "promote":
                     msg = "queue item is not a pending promotion"
@@ -262,6 +257,8 @@ class LifecycleEngine:
                 await self._execute_pending_claims(tx, source_id, lt_copy.decision_id, actor)
                 await self._void_open_items(tx, source_id, actor)
             return lt_copy
+
+        return await self._restart_on_new_claims(attempt)
 
     async def promote_refined(
         self, source_ids: Sequence[UUID], refined: NewDecision, actor: Actor
@@ -292,15 +289,12 @@ class LifecycleEngine:
         if not ids:
             msg = "promote_refined requires at least one source"
             raise ValueError(msg)
-        claim_targets: set[UUID] = set()
-        while True:
+
+        async def attempt(claim_targets: set[UUID]) -> Decision:
             async with self._store.transaction() as tx:
-                locked, missing = await self._lock_sources_and_claims(
+                locked = await self._lock_sources_and_claims(
                     tx, ids, _declared_target_ids(refined), claim_targets
                 )
-                if missing:
-                    claim_targets |= missing
-                    continue
                 for source_id in ids:
                     row = _require(locked, source_id)
                     if row.tier != "short_term" or row.status not in _ST_ACTIVE:
@@ -333,6 +327,8 @@ class LifecycleEngine:
                     )
             return lt_copy
 
+        return await self._restart_on_new_claims(attempt)
+
     async def decline(self, item_id: int, actor: Actor, reason: str | None) -> None:
         """Decline a pending promotion (human only): source → `not_promoted`.
         Not terminal (FR-4.5) — the decision may be re-recommended later.
@@ -350,7 +346,7 @@ class LifecycleEngine:
         peeked = await self._peek_item(item_id)
         async with self._store.transaction() as tx:
             if peeked is not None:
-                await self._lock_one(tx, peeked.item.decision_id)
+                await self._lock_one(tx, peeked.decision_id)
             item = await self._store.resolve_item(tx, item_id)
             if item.kind != "promote":
                 msg = "queue item is not a pending promotion"
@@ -476,10 +472,7 @@ class LifecycleEngine:
         # export, a UI, a human comparing two records -- sees a value the
         # invariant never ran against. Edges only: the prose's interior shape is
         # the caller's business, not ours.
-        part = part.strip()
-        if not part:
-            msg = "part must name the replaced ruling; a blank part makes the link unreadable"
-            raise ValueError(msg)
+        part = DeclaredPartialReplacement(target=old_id, part=part).part
         old_peek = await self._store.get_decision(old_id)
         if old_peek is None:
             raise DecisionNotFound(str(old_id))
@@ -594,9 +587,9 @@ class LifecycleEngine:
         peeked = await self._peek_item(item_id)
         async with self._store.transaction() as tx:
             if peeked is not None:
-                ids = [peeked.item.decision_id]
-                if peeked.item.target_id is not None:
-                    ids.append(peeked.item.target_id)
+                ids = [peeked.decision_id]
+                if peeked.target_id is not None:
+                    ids.append(peeked.target_id)
                 await self._store.lock_decisions(tx, ids)
             item = await self._store.resolve_item(tx, item_id)
             if item.kind == "conflict":
@@ -656,7 +649,10 @@ class LifecycleEngine:
           minted id with no existing links this transaction (same reasoning
           as `_execute_pending_claims`'s long-term copy). The relations
           declared on `refined` (FR-1.4) execute in the same transaction, after
-          the two sides, under the same rules as `record_long_term`'s.
+          the two sides, under the same rules as `record_long_term`'s. Tier
+          symmetry holds: a short-term `refined` declaring `supersedes` of a
+          long-term decision is refused with `InvalidTransition`, not queued as
+          a claim the way `record` queues it.
         - **neither** (`reason` required): the conflict is accepted as a
           standing, unresolved relationship rather than adjudicated — inserts
           a `CONFLICTS_WITH` link between the two decisions and a
@@ -700,9 +696,9 @@ class LifecycleEngine:
         declared_ids = _declared_target_ids(refined) if refined is not None else []
         async with self._store.transaction() as tx:
             if peeked is not None:
-                ids = [peeked.item.decision_id, *declared_ids]
-                if peeked.item.target_id is not None:
-                    ids.append(peeked.item.target_id)
+                ids = [peeked.decision_id, *declared_ids]
+                if peeked.target_id is not None:
+                    ids.append(peeked.target_id)
                 await self._store.lock_decisions(tx, ids)
             item = await self._store.resolve_item(tx, item_id)
             if item.kind != "conflict" or item.target_id is None:
@@ -833,7 +829,7 @@ class LifecycleEngine:
         peeked = await self._peek_item(item_id)
         async with self._store.transaction() as tx:
             if peeked is not None:
-                await self._lock_one(tx, peeked.item.decision_id)
+                await self._lock_one(tx, peeked.decision_id)
             item = await self._store.resolve_item(tx, item_id)
             await self._lock_one(tx, item.decision_id)
             await self._store.apply_transition(
@@ -852,9 +848,9 @@ class LifecycleEngine:
         locked = await self._store.lock_decisions(tx, [decision_id])
         return _require(locked, decision_id)
 
-    async def _peek_item(self, item_id: int) -> QueueItemView | None:
-        """A lock-free, best-effort look at an open queue item's (immutable)
-        `decision_id`/`target_id`/`kind`, read BEFORE opening a transaction.
+    async def _peek_item(self, item_id: int) -> QueueItem | None:
+        """A lock-free look at an open queue item's (immutable) `decision_id`/
+        `target_id`/`kind`, read BEFORE opening a transaction.
 
         Exists to keep lock acquisition order consistent across the engine:
         decision-first acts (`supersede`/`discard`/`promote_refined`) lock their
@@ -869,18 +865,12 @@ class LifecycleEngine:
         item-first acts take their decision lock(s) FIRST too, restoring one
         global order (decisions before queue rows) everywhere.
 
-        Returns `None` when the item isn't currently open (already resolved, or
-        never existed, or — vanishingly rarely — was enqueued after this peek
-        ran); callers fall back to `resolve_item` alone in that case, which still
-        raises the correct `ItemNotFound`/`ItemAlreadyResolved`.
+        Returns `None` when the item is not open (already resolved, or it does
+        not exist); callers then fall through to `resolve_item`, which raises the
+        right `ItemNotFound`/`ItemAlreadyResolved`. An open item is always found:
+        the read is by id, not a scan of a page of the queue.
         """
-        # A miss here only degrades lock-ordering, not correctness (see above),
-        # so an exhaustive scan isn't required -- 50 (matching open_queue()'s
-        # own default) is deliberately chosen to keep this peek's cost bounded.
-        for view in (await self._store.open_queue(limit=50)).items:
-            if view.item.item_id == item_id:
-                return view
-        return None
+        return await self._store.get_open_item(item_id)
 
     async def _restored_status(self, tx: Tx, decision_id: UUID) -> str:
         """The status recorded immediately before the transition that most
@@ -1157,13 +1147,27 @@ class LifecycleEngine:
             if item.kind == "supersede" and item.target_id is not None
         }
 
+    async def _restart_on_new_claims(
+        self, attempt: Callable[[set[UUID]], Awaitable[Decision]]
+    ) -> Decision:
+        """Run `attempt(claim_targets)`; when it raises `_ClaimsOutsideLockSet`
+        the exception has already left its `async with transaction()` (a
+        rollback, so nothing of the attempt survives), and the act runs again
+        with the claim targets it found added to the set to lock."""
+        claim_targets: set[UUID] = set()
+        while True:
+            try:
+                return await attempt(claim_targets)
+            except _ClaimsOutsideLockSet as outside:
+                claim_targets |= outside.targets
+
     async def _lock_sources_and_claims(
         self,
         tx: Tx,
         source_ids: Sequence[UUID],
         extra_ids: Sequence[UUID],
         claim_targets: set[UUID],
-    ) -> tuple[dict[UUID, DecisionRow], set[UUID]]:
+    ) -> dict[UUID, DecisionRow]:
         """Lock `source_ids`, their pending-claim targets and `extra_ids` as ONE
         sorted `lock_decisions` call, before the act's first write that
         references those rows (a queue/link/transition insert takes `FOR KEY
@@ -1171,25 +1175,34 @@ class LifecycleEngine:
 
         The claim targets are read under the lock, where they cannot change (a
         claim is filed by an insert that needs a key-share on the locked
-        source). Returns the locked rows and the targets outside the set — the
-        caller must then end this transaction (nothing was written) and start
-        it again with `claim_targets` grown by them, because taking more locks
-        in a second call could deadlock against an act locking the same rows
-        sorted. A source with a claim therefore costs one restart.
-        `_execute_pending_claims` then finds every target already held."""
+        source). A target outside `claim_targets` raises `_ClaimsOutsideLockSet`:
+        taking more locks in a second call could deadlock against an act locking
+        the same rows sorted, so the act's transaction ends and
+        `_restart_on_new_claims` starts it again with the larger set. A source
+        with a claim therefore costs one restart. `_execute_pending_claims` then
+        finds every target already held."""
         locked = await self._store.lock_decisions(tx, [*source_ids, *extra_ids, *claim_targets])
-        return locked, await self._claim_targets(tx, source_ids) - claim_targets
+        missing = await self._claim_targets(tx, source_ids) - claim_targets
+        if missing:
+            raise _ClaimsOutsideLockSet(missing)
+        return locked
 
     async def _execute_declared_relations(
         self, tx: Tx, new_id: UUID, nd: NewDecision, actor: Actor, locked: dict[UUID, DecisionRow]
     ) -> None:
-        """`record_long_term`'s / `promote_refined`'s declared relations (FR-1.4):
-        each runs exactly the rules and effects of the public `supersede` /
-        `supplement` act with `new_id` as the new side. A human actor has the
-        authority a long-term target needs (FR-5), so none is checked here.
+        """The declared relations (FR-1.4) of the recordings that human-only acts
+        make — `record_long_term`, `promote_refined` and `resolve_conflict`'s
+        `refined` path (`record` has its own queue-or-link handling above): each
+        runs exactly the rules and effects of the public `supersede` /
+        `supplement` / `partially_supersede` act with `new_id` as the new side.
+        A human actor has the authority a long-term target needs (FR-5), so none
+        is checked here (`_link_declared_partial` checks its own).
 
-        `locked` already holds `new_id` and every target (one batched
-        `lock_decisions` call by the caller). A `supersedes` target that
+        `locked` already holds `new_id` and every target. `record_long_term` and
+        `promote_refined` lock them with `lock_decisions`; `resolve_conflict`
+        locks the declared targets with the two sides up front and adds the new
+        row from the `DecisionRow` it built itself (the row is invisible to other
+        transactions, so there is nothing to lock). A `supersedes` target that
         `new_id` already supersedes — a source's pending claim that
         `_execute_pending_claims` ran first — is skipped, not superseded twice."""
         new_row = _require(locked, new_id)
@@ -1250,6 +1263,14 @@ class LifecycleEngine:
             await self._store.enqueue(tx, "link", new_id, target_id, actor, None, None)
             return
         await self._execute_supplement(tx, new_id, target_id, actor, item_id=None)
+
+
+class _ClaimsOutsideLockSet(Exception):
+    """A source's pending claims name targets the act has not locked yet."""
+
+    def __init__(self, targets: set[UUID]) -> None:
+        super().__init__(targets)
+        self.targets = targets
 
 
 def _declared_target_ids(nd: NewDecision) -> list[UUID]:

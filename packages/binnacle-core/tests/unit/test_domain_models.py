@@ -387,6 +387,19 @@ class TestNewDecision:
             with pytest.raises(ValidationError):
                 DeclaredPartialReplacement(target=UUID(int=3), part=blank)
 
+    def test_same_target_in_supersedes_and_partially_supersedes_is_refused(self) -> None:
+        target = UUID(int=3)
+        with pytest.raises(ValueError, match="both supersedes and partially_supersedes"):
+            NewDecision(
+                domain="eng",
+                scenario="s",
+                outcome="o",
+                reasoning="r",
+                source="src",
+                supersedes=[target],
+                partially_supersedes=[DeclaredPartialReplacement(target=target, part="a")],
+            )
+
     def test_same_partially_supersedes_target_twice_is_refused(self) -> None:
         target = UUID(int=3)
         with pytest.raises(ValueError, match="a target appears twice in partially_supersedes"):

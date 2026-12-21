@@ -251,6 +251,12 @@ class StorePort(Protocol):
         """
         ...
 
+    async def get_open_item(self, item_id: int) -> QueueItem | None:
+        """A plain, lock-free read of one queue item by id; `None` when it does
+        not exist or is already resolved. For acts that must learn an item's
+        (immutable) decision/target before opening their transaction."""
+        ...
+
     async def open_items_for(self, tx: Tx, decision_id: UUID) -> list[QueueItem]:
         """Every unresolved queue item for `decision_id`, oldest first."""
         ...

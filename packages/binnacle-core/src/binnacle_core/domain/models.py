@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 # Type aliases
 ActorKind = Literal["human", "agent", "engine"]
@@ -156,6 +156,14 @@ class NewDecision(BaseModel):
             msg = "a target appears twice in partially_supersedes"
             raise ValueError(msg)
         return v
+
+    @model_validator(mode="after")
+    def validate_no_whole_and_partial_on_one_target(self) -> "NewDecision":
+        """A target cannot be replaced whole and in part by one decision (FR-3.1b)."""
+        if set(self.supersedes) & {p.target for p in self.partially_supersedes}:
+            msg = "a target appears in both supersedes and partially_supersedes"
+            raise ValueError(msg)
+        return self
 
     def content_hash(self) -> str:
         """Compute SHA256 hash of canonical JSON of content fields.
