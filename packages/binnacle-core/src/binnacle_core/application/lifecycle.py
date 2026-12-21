@@ -266,9 +266,10 @@ class LifecycleEngine:
             raise ValueError(msg)
         async with self._store.transaction() as tx:
             # Sources + declared targets + the sources' pending-claim targets in
-            # ONE sorted call (deadlock: see `record`); a source's open supersede
-            # items are filed at record time only, so the set can only shrink
-            # between this read and the lock, and an extra lock is harmless.
+            # ONE sorted call (deadlock: see `record`). A claim resolved between
+            # this read and the lock costs one harmless extra lock; one filed in
+            # that window (the discovery sweep) is locked later, by
+            # `_execute_pending_claims`, outside this sorted set.
             claim_ids = [
                 item.target_id
                 for source_id in ids
