@@ -199,7 +199,9 @@ policy.
 - **FR-4.4 Direct long-term recording.** A human MAY record a decision directly into
   the long-term tier as one atomic act (semantically: record + promote, both
   transitions logged). Human-only — the gate is preserved; agents always land in
-  short-term.
+  short-term. Relationships declared on the record (FR-1.4) execute in the same
+  atomic act, under the rules of FR-5.2a / FR-5.3; a refused relationship refuses
+  the whole act.
 - **FR-4.6 Refinement at the gate.** Instead of a verbatim copy, the promoting
   human MAY author a **refined** long-term decision from one or MORE short-term
   sources: content and scope may differ (generalized subject refs — e.g. one
@@ -210,7 +212,9 @@ policy.
   Immutability holds: sources are untouched, and the diff between source and
   refined content is permanently readable. Consolidating several related
   short-term decisions into one long-term policy is this same act with multiple
-  sources.
+  sources. Relationships declared on the refined
+  record (FR-1.4) execute in the same atomic act, under the rules of FR-5.2a /
+  FR-5.3; a refused relationship refuses the whole act.
 - **FR-4.5 Decline is not terminal.** A `not_promoted` decision may later be
   re-recommended and promoted; the earlier decline remains visible in its transition
   log. Terminal short-term statuses are `promoted`, `superseded`, and `discarded`;

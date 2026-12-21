@@ -4,6 +4,17 @@ All notable changes to `binnacle-core` are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/) and
 [SemVer](https://semver.org/).
 
+## [0.6.1] - 2026-12-21
+
+### Fixed
+
+- `record_long_term` (FR-4.4) and `promote_refined` (FR-4.6) now execute the
+  `supersedes=` / `supplements=` declared on the new long-term decision (FR-1.4)
+  in the same transaction, under the rules of `supersede` / `supplement`
+  (FR-5.2a / FR-5.3). Before, the declaration was stored on the row and nothing
+  executed it: no link, and the target kept its status. A refused relationship
+  (`DecisionNotFound`, `InvalidTransition`) refuses the whole act.
+
 ## [0.6.0] - 2026-11-08
 
 ### Added

@@ -114,11 +114,18 @@ class LifecycleEngine:
     async def record_long_term(self, nd: NewDecision, actor: Actor) -> Decision:
         """Record `nd` directly into the long-term tier (FR-4.4, human only):
         one transaction, `recorded` + `promoted` transitions, `status='current'`.
+        Declared `supersedes`/`supplements` (FR-1.4) execute in the same
+        transaction, under `supersede`'s / `supplement`'s rules; a refused one
+        refuses the whole act.
 
         Raises:
             AuthorityViolation: `actor.kind != 'human'`.
             UnknownDomain: `nd.domain` is not registered.
             IdempotencyConflict: `nd.decision_id` exists with different content.
+            DecisionNotFound: a declared `supersedes`/`supplements` target does
+                not exist.
+            InvalidTransition: a declared `supersedes` target is not
+                supersedable (wrong tier or status, or would create a cycle).
         """
         if actor.kind != "human":
             msg = "record_long_term requires a human actor"
@@ -132,6 +139,12 @@ class LifecycleEngine:
             await self._store.apply_transition(
                 tx, decision.decision_id, "promoted", actor.as_str(), None, None, None
             )
+            # One sorted `lock_decisions` call for the subject + every target
+            # (see `record`'s comment on the deadlock this avoids).
+            target_ids = [*nd.supersedes, *nd.supplements]
+            if target_ids:
+                locked = await self._store.lock_decisions(tx, [decision.decision_id, *target_ids])
+                await self._execute_declared_relations(tx, decision.decision_id, nd, actor, locked)
         return decision
 
     # -- the review gate (FR-4) ----------------------------------------------
@@ -231,14 +244,18 @@ class LifecycleEngine:
         forced to `tier='long_term'`, `recorded_by=actor`. Every source gets a
         `PROMOTED_FROM` link and a `promoted` transition (`payload.refined =
         True`), its pending long-term-supersede claims execute against the new
-        copy, and any of its other open queue items are voided.
+        copy, and any of its other open queue items are voided. Declared
+        `supersedes`/`supplements` of `refined` (FR-1.4) execute in the same
+        transaction, under `supersede`'s / `supplement`'s rules; a refused one
+        refuses the whole act.
 
         Raises:
             AuthorityViolation: `actor.kind != 'human'`.
             ValueError: `source_ids` is empty.
-            DecisionNotFound: a source does not exist.
+            DecisionNotFound: a source or a declared target does not exist.
             UnknownDomain: `refined.domain` is not registered.
-            InvalidTransition: a source is not eligible (wrong tier or status).
+            InvalidTransition: a source is not eligible (wrong tier or status),
+                or a declared `supersedes` target is not supersedable.
         """
         if actor.kind != "human":
             msg = "promote_refined requires a human actor"
@@ -248,7 +265,10 @@ class LifecycleEngine:
             msg = "promote_refined requires at least one source"
             raise ValueError(msg)
         async with self._store.transaction() as tx:
-            locked = await self._store.lock_decisions(tx, ids)
+            # Sources + declared targets in ONE sorted call (deadlock: see `record`).
+            locked = await self._store.lock_decisions(
+                tx, [*ids, *refined.supersedes, *refined.supplements]
+            )
             for source_id in ids:
                 row = _require(locked, source_id)
                 if row.tier != "short_term" or row.status not in _ST_ACTIVE:
@@ -271,6 +291,12 @@ class LifecycleEngine:
                 )
                 await self._execute_pending_claims(tx, source_id, lt_copy.decision_id, actor)
                 await self._void_open_items(tx, source_id, actor)
+            if refined.supersedes or refined.supplements:
+                # The new row is invisible to other transactions: this lock never waits.
+                locked |= await self._store.lock_decisions(tx, [lt_copy.decision_id])
+                await self._execute_declared_relations(
+                    tx, lt_copy.decision_id, refined, actor, locked
+                )
         return lt_copy
 
     async def decline(self, item_id: int, actor: Actor, reason: str | None) -> None:
@@ -1068,6 +1094,35 @@ class LifecycleEngine:
             raise InvalidTransition(target_row.status, "supersede", msg)
         await self._check_acyclic(tx, target_id, new_id, target_row.status, "supersede")
         await self._execute_supersede(tx, new_id, target_id, actor, item_id=None)
+
+    async def _execute_declared_relations(
+        self, tx: Tx, new_id: UUID, nd: NewDecision, actor: Actor, locked: dict[UUID, DecisionRow]
+    ) -> None:
+        """`record_long_term`'s / `promote_refined`'s declared relations (FR-1.4):
+        each runs exactly the rules and effects of the public `supersede` /
+        `supplement` act with `new_id` as the new side. A human actor has the
+        authority a long-term target needs (FR-5), so none is checked here.
+
+        `locked` already holds `new_id` and every target (one batched
+        `lock_decisions` call by the caller). A `supersedes` target that
+        `new_id` already supersedes — a source's pending claim that
+        `_execute_pending_claims` ran first — is skipped, not superseded twice."""
+        new_row = _require(locked, new_id)
+        for target_id in nd.supersedes:
+            old_row = _require(locked, target_id)
+            links = await self._store.links_between(tx, new_id, target_id)
+            if any(link.kind == "SUPERSEDES" for link in links):
+                continue
+            self._validate_supersede(old_row, new_row, "supersede")
+            await self._check_acyclic(tx, target_id, new_id, old_row.status, "supersede")
+            await self._check_no_partial_replacement(
+                tx, new_id, target_id, old_row.status, "supersede"
+            )
+            await self._execute_supersede(tx, new_id, target_id, actor, item_id=None)
+            await self._void_open_items(tx, target_id, actor)
+        for target_id in nd.supplements:
+            _require(locked, target_id)
+            await self._execute_supplement(tx, new_id, target_id, actor, item_id=None)
 
     async def _link_declared_supplement(
         self, tx: Tx, new_id: UUID, target_id: UUID, actor: Actor, target_row: DecisionRow

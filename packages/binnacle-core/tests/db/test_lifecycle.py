@@ -2183,6 +2183,135 @@ class TestTargeted:
         assert supersedes_links[0].from_id == lt_copy.decision_id
         assert supersedes_links[0].from_id != source.decision_id
 
+    async def test_record_long_term_executes_declared_supersedes(
+        self, engine: LifecycleEngine, store: PostgresStore
+    ) -> None:
+        lt_old = await engine.record_long_term(_nd(scenario="old durable policy"), HUMAN)
+        new = await engine.record_long_term(
+            _nd(scenario="new durable policy", supersedes=[lt_old.decision_id]), HUMAN
+        )
+        assert await _status(store, lt_old.decision_id) == "superseded"
+        hist = await store.history(lt_old.decision_id)
+        links = [link for link in hist.links if link.kind == "SUPERSEDES"]
+        assert [(link.from_id, link.to_id) for link in links] == [
+            (new.decision_id, lt_old.decision_id)
+        ]
+
+    async def test_record_long_term_executes_declared_supplements(
+        self, engine: LifecycleEngine, store: PostgresStore
+    ) -> None:
+        lt_old = await engine.record_long_term(_nd(scenario="old durable policy"), HUMAN)
+        new = await engine.record_long_term(
+            _nd(scenario="added detail", supplements=[lt_old.decision_id]), HUMAN
+        )
+        assert await _status(store, lt_old.decision_id) == "current"
+        hist = await store.history(lt_old.decision_id)
+        links = [link for link in hist.links if link.kind == "SUPPLEMENTS"]
+        assert [(link.from_id, link.to_id) for link in links] == [
+            (new.decision_id, lt_old.decision_id)
+        ]
+
+    async def test_record_long_term_refuses_short_term_supersedes_target(
+        self, engine: LifecycleEngine, store: PostgresStore
+    ) -> None:
+        from uuid import uuid4
+
+        st = await engine.record(_nd(scenario="short-term target"), RECORDER)
+        new_id = uuid4()
+        with pytest.raises(InvalidTransition):
+            await engine.record_long_term(
+                _nd(decision_id=new_id, supersedes=[st.decision_id]), HUMAN
+            )
+        assert await store.get_decision(new_id) is None
+        assert await _status(store, st.decision_id) == "current"
+
+    async def test_record_long_term_unknown_declared_target_raises(
+        self, engine: LifecycleEngine, store: PostgresStore
+    ) -> None:
+        from uuid import uuid4
+
+        new_id = uuid4()
+        with pytest.raises(DecisionNotFound):
+            await engine.record_long_term(_nd(decision_id=new_id, supersedes=[uuid4()]), HUMAN)
+        assert await store.get_decision(new_id) is None
+
+    async def test_record_long_term_identical_retry_with_declared_relations(
+        self, engine: LifecycleEngine
+    ) -> None:
+        from uuid import uuid4
+
+        lt_old = await engine.record_long_term(_nd(scenario="old durable policy"), HUMAN)
+        fixed_id = uuid4()
+        nd = _nd(decision_id=fixed_id, scenario="new", supersedes=[lt_old.decision_id])
+        first = await engine.record_long_term(nd, HUMAN)
+        second = await engine.record_long_term(nd, HUMAN)
+        assert first.decision_id == second.decision_id == fixed_id
+
+    async def test_promote_refined_executes_declared_relations(
+        self, engine: LifecycleEngine, store: PostgresStore
+    ) -> None:
+        source = await engine.record(_nd(scenario="short-term source"), RECORDER)
+        lt_old = await engine.record_long_term(_nd(scenario="old durable policy"), HUMAN)
+        lt_other = await engine.record_long_term(_nd(scenario="related durable policy"), HUMAN)
+        refined = await engine.promote_refined(
+            [source.decision_id],
+            _nd(
+                scenario="refined policy",
+                supersedes=[lt_old.decision_id],
+                supplements=[lt_other.decision_id],
+            ),
+            HUMAN,
+        )
+        assert await _status(store, lt_old.decision_id) == "superseded"
+        assert await _status(store, lt_other.decision_id) == "current"
+        assert await _status(store, source.decision_id) == "promoted"
+        old_links = (await store.history(lt_old.decision_id)).links
+        assert [(link.from_id, link.to_id) for link in old_links if link.kind == "SUPERSEDES"] == [
+            (refined.decision_id, lt_old.decision_id)
+        ]
+        other_links = (await store.history(lt_other.decision_id)).links
+        assert [
+            (link.from_id, link.to_id) for link in other_links if link.kind == "SUPPLEMENTS"
+        ] == [(refined.decision_id, lt_other.decision_id)]
+
+    async def test_promote_refined_refused_declared_target_rolls_back_all(
+        self, engine: LifecycleEngine, store: PostgresStore
+    ) -> None:
+        from uuid import uuid4
+
+        source = await engine.record(_nd(scenario="short-term source"), RECORDER)
+        dead = await reach(engine, store, "long_term", "superseded")
+        refined_id = uuid4()
+        with pytest.raises(InvalidTransition):
+            await engine.promote_refined(
+                [source.decision_id],
+                _nd(decision_id=refined_id, scenario="refined", supersedes=[dead.decision_id]),
+                HUMAN,
+            )
+        assert await _status(store, source.decision_id) == "current"
+        hist = await store.history(source.decision_id)
+        assert not [link for link in hist.links if link.kind == "PROMOTED_FROM"]
+        assert await store.get_decision(refined_id) is None
+
+    async def test_promote_refined_declared_target_also_claimed_supersedes_once(
+        self, engine: LifecycleEngine, store: PostgresStore
+    ) -> None:
+        lt_old = await engine.record_long_term(_nd(scenario="old durable policy"), HUMAN)
+        source = await engine.record(
+            _nd(scenario="source claims supersession", supersedes=[lt_old.decision_id]), RECORDER
+        )
+        refined = await engine.promote_refined(
+            [source.decision_id],
+            _nd(scenario="refined", supersedes=[lt_old.decision_id]),
+            HUMAN,
+        )
+        assert await _status(store, lt_old.decision_id) == "superseded"
+        hist = await store.history(lt_old.decision_id)
+        links = [link for link in hist.links if link.kind == "SUPERSEDES"]
+        assert [(link.from_id, link.to_id) for link in links] == [
+            (refined.decision_id, lt_old.decision_id)
+        ]
+
     async def test_cross_tier_supersede_refused_short_term_old_long_term_new(
         self, engine: LifecycleEngine, store: PostgresStore
     ) -> None:

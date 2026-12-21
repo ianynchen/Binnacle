@@ -46,10 +46,10 @@ rows — a pending item never changes any status (I-4).
 | Act | Who may | Effect |
 |---|---|---|
 | record | any actor | decision row + `recorded` transition (+ immediate ST-target supersede links; LT-target claims → queue). Same-id retry: hash-identical no-op, divergent `IdempotencyConflict` |
-| record_long_term | human | LT row + `recorded` + `promoted` transitions (FR-4.4) |
+| record_long_term | human | LT row + `recorded` + `promoted` transitions (FR-4.4); declared `supersedes`/`supplements` execute in the same tx under supersede/supplement rules (FR-1.4), a refusal rolls back all |
 | recommend | any actor | queue item + `recommended` transition |
 | promote (verbatim) | human | LT copy + `PROMOTED_FROM` link + pending-supersede execution + source→`promoted` + queue resolve + transitions |
-| promote_refined | human | as promote, but LT row = human-authored content, ≥1 sources each linked+`promoted`; transitions carry `refined: true` (FR-4.6) |
+| promote_refined | human | as promote, but LT row = human-authored content, ≥1 sources each linked+`promoted`; transitions carry `refined: true` (FR-4.6); declared `supersedes`/`supplements` of the refined row execute in the same tx under supersede/supplement rules (FR-1.4), a refusal rolls back all |
 | decline | human | source→`not_promoted` + queue resolve + transition with reason |
 | discard | recorder-of-own-ST or human | →`discarded` + transition (FR-3.3) + auto-`voided` resolution of open queue items |
 | supersede | actor; human AND long_term successor required if target is long_term (FR-5.2a) | link + target→`superseded` + transitions on both + auto-`voided` resolution of the target's open queue items |
