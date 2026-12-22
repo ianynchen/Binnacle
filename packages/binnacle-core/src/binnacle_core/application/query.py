@@ -68,7 +68,7 @@ async def precedent(
     `store.get_many_compact` (SQL-level projection, `outcome` truncated to
     `compact_outcome_chars` in SQL -- no full-row fetch then trim,
     docs/binnacle-core/components/04's "Compact projections are SQL-level" contract point)
-    -> filter by `domains`/`tiers` if given -> drop superseded/not_promoted
+    -> filter by `domains`/`tiers` if given -> drop superseded/retired/not_promoted
     when `include_dead=False`, each survivor paired with its similarity.
 
     Archived/discarded decisions are never returned, regardless of
@@ -86,7 +86,7 @@ async def precedent(
         domains: restrict results to these domains; `None` means all domains.
         tiers: restrict results to these tiers; `None` means both tiers.
         limit: maximum hits returned, after filtering.
-        include_dead: include superseded/not_promoted history (default: yes).
+        include_dead: include superseded/retired/not_promoted history (default: yes).
         compact_outcome_chars: outcome truncation length for the hydrated
             projection (`BinnacleConfig.compact_outcome_chars`).
 

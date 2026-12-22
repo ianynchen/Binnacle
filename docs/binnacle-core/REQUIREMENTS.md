@@ -150,7 +150,7 @@ policy.
     force first, so the relation is undefined rather than rare, and at different
     times only the later direction is possible. Dates do not enter the test — the
     reciprocal shape is itself the falsehood.
-  Partial replacement of an already-`superseded` decision is **permitted**: a later
+  Partial replacement of an already-`superseded` or `retired` (FR-3.6) decision is **permitted**: a later
   decision may genuinely replace a ruling of a dead one, and whether that is
   worth recording is a judgment Binnacle does not make (FR-5.3).
 - **FR-3.1c Reads distinguish the two.** A caller must be able to ask *"is anything
@@ -219,7 +219,7 @@ policy.
   with a reason, or **defer** — which simply means leaving it open (open items
   block their decision's archival, FR-3.4). Every resolution is a transition
   carrying `payload.item_id`, actor, and reason. When a decision leaves
-  `current` outside the gate (superseded or discarded), its open queue items
+  `current` outside the gate (superseded, discarded or retired), its open queue items
   are auto-resolved as `voided` in the same transaction — no item is ever left
   unresolvable.
 - **FR-4.4 Direct long-term recording.** A human MAY record a decision directly into
@@ -245,7 +245,7 @@ policy.
   re-recommended and promoted; the earlier decline remains visible in its transition
   log. Terminal short-term statuses are `promoted`, `superseded`, and `discarded`;
   `archived` and `not_promoted` are always revivable. A long-term `superseded` or
-`retired` decision is final.
+  `retired` decision is final.
 
 ### FR-5 Relationships between decisions
 - **FR-5.1** Relationship kinds: `SUPERSEDES`, `PARTIALLY_SUPERSEDES` (FR-3.1a),

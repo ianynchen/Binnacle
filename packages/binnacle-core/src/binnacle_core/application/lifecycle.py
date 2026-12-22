@@ -50,7 +50,7 @@ from binnacle_core.domain.models import (
 
 # ST statuses from which a decision may be superseded (03's exit matrix).
 _ST_SUPERSEDABLE = frozenset({"current", "not_promoted"})
-# LT has only current|superseded; only current may be superseded (FR-5.2a).
+# LT has current|superseded|retired; only current may be superseded (FR-5.2a).
 _LT_SUPERSEDABLE = frozenset({"current"})
 # ST statuses that are still "in play": eligible for the promotion gate
 # (promote/promote_refined/decline — recommend re-opens it for a declined
