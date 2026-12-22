@@ -4,6 +4,15 @@ All notable changes to `binnacle-router` are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/) and
 [SemVer](https://semver.org/).
 
+## [0.4.0] - 2026-12-22
+
+### Added
+
+- `POST /decisions/{id}:retire` takes a current long-term decision out of
+  force with no successor (core FR-3.6). The body needs a `reason`; a missing
+  or blank one is a 422. Errors map as for `:discard`: not a human 403, wrong
+  tier or status 409, unknown id 404.
+
 ## [0.3.0] - 2026-11-08
 
 ### Added
