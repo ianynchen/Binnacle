@@ -57,6 +57,7 @@ await bn.promote_refined(source_ids, refined=NewDecision(...), actor=human) # FR
                                                                  # open queue items for those sources auto-resolve
 await bn.decline(item_id, actor=human, reason=...)               # → not_promoted
 await bn.discard(decision_id, actor, reason)                     # FR-3.3 permission rule
+await bn.retire(decision_id, actor=human, reason=...)            # FR-3.6: long-term current → retired
 await bn.supersede(new_id, old_id, actor)                        # I-2 gate applies to long_term olds
 await bn.supplement(new_id, old_id, actor)                       # same gate
 await bn.reactivate(decision_id, actor)                          # un-archive (FR-3.4)

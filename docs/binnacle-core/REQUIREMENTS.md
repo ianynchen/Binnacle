@@ -150,7 +150,7 @@ policy.
     force first, so the relation is undefined rather than rare, and at different
     times only the later direction is possible. Dates do not enter the test — the
     reciprocal shape is itself the falsehood.
-  Partial replacement of an already-`superseded` decision is **permitted**: a later
+  Partial replacement of an already-`superseded` or `retired` (FR-3.6) decision is **permitted**: a later
   decision may genuinely replace a ruling of a dead one, and whether that is
   worth recording is a judgment Binnacle does not make (FR-5.3).
 - **FR-3.1c Reads distinguish the two.** A caller must be able to ask *"is anything
@@ -169,12 +169,26 @@ policy.
   replacement lets it rely on a ruling that is gone. A `current` status alone would
   then be true and still misleading, which is the failure FR-3.1c exists to prevent.
 - **FR-3.2** Short-term statuses: `current | promoted | not_promoted | superseded |
-  discarded | archived`. Long-term statuses: `current | superseded`. `supplemented`
+  discarded | archived`. Long-term statuses: `current | superseded | retired` (FR-3.6). `supplemented`
   is not a status (FR-5.3). Temporal expiry is `valid_until`, orthogonal to status.
 - **FR-3.3** `not_promoted` means *considered at the gate and declined* (kept as
   signal); `discarded` means *not a real decision* (noise, malformed, duplicate).
   Discard is permitted to the recording actor for its own short-term `current`
   decisions, and to humans for any short-term decision.
+- **FR-3.6 Retire** ([ADR 0003](../adr/0003-retire-a-long-term-decision.md)). A
+  human can retire a long-term decision that is `current`, with a reason (an agent
+  or an engine actor: `AuthorityViolation`; a blank reason: `ValueError`; a
+  short-term decision, or a long-term one that is not `current`:
+  `InvalidTransition`). The decision gets the status `retired` and a `retired`
+  transition: it is out of force, it has no replacement, it stays readable with its
+  links, and no act brings it back (`retired` is final). Its open queue items are
+  voided in the same transaction (FR-4.3). The act changes the status only: every
+  field and every link stays. A retired decision is no target of a replacement:
+  `supersede` and a declared `supersedes=` refuse it (`InvalidTransition`), as for
+  a `superseded` one. `supplement` and `partially_supersede` (and the declared
+  `supplements=`, `partially_supersedes=`) still accept it, because they change no
+  status (FR-3.1b, FR-5.3). `precedent(include_dead=False)` drops a retired
+  decision; the default keeps it as history.
 - **FR-3.4 Auto-archival (the working-set bound).** A short-term decision untouched
   for a configurable age (default 90 days: `current` with no transitions since, or
   `not_promoted` never re-recommended) receives an automatic `archived` transition
@@ -205,7 +219,7 @@ policy.
   with a reason, or **defer** — which simply means leaving it open (open items
   block their decision's archival, FR-3.4). Every resolution is a transition
   carrying `payload.item_id`, actor, and reason. When a decision leaves
-  `current` outside the gate (superseded or discarded), its open queue items
+  `current` outside the gate (superseded, discarded or retired), its open queue items
   are auto-resolved as `voided` in the same transaction — no item is ever left
   unresolvable.
 - **FR-4.4 Direct long-term recording.** A human MAY record a decision directly into
@@ -230,7 +244,8 @@ policy.
 - **FR-4.5 Decline is not terminal.** A `not_promoted` decision may later be
   re-recommended and promoted; the earlier decline remains visible in its transition
   log. Terminal short-term statuses are `promoted`, `superseded`, and `discarded`;
-  `archived` and `not_promoted` are always revivable.
+  `archived` and `not_promoted` are always revivable. A long-term `superseded` or
+  `retired` decision is final.
 
 ### FR-5 Relationships between decisions
 - **FR-5.1** Relationship kinds: `SUPERSEDES`, `PARTIALLY_SUPERSEDES` (FR-3.1a),

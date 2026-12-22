@@ -45,7 +45,7 @@ _OVERFETCH_CAP = 1024
 # Statuses `include_dead=False` drops. Archived/discarded are excluded
 # unconditionally by `store.knn` itself (its join to `decisions`), regardless
 # of `include_dead` -- they are never "dead history", they are gone.
-_DEAD_STATUSES = frozenset({"superseded", "not_promoted"})
+_DEAD_STATUSES = frozenset({"superseded", "not_promoted", "retired"})
 
 
 async def precedent(
@@ -68,12 +68,12 @@ async def precedent(
     `store.get_many_compact` (SQL-level projection, `outcome` truncated to
     `compact_outcome_chars` in SQL -- no full-row fetch then trim,
     docs/binnacle-core/components/04's "Compact projections are SQL-level" contract point)
-    -> filter by `domains`/`tiers` if given -> drop superseded/not_promoted
+    -> filter by `domains`/`tiers` if given -> drop superseded/retired/not_promoted
     when `include_dead=False`, each survivor paired with its similarity.
 
     Archived/discarded decisions are never returned, regardless of
     `include_dead` (`store.knn` excludes them at the SQL join before this
-    function ever sees a candidate). Superseded/not_promoted history IS
+    function ever sees a candidate). Superseded/retired/not_promoted history IS
     returned by default (`include_dead=True`) -- labeled via
     `CompactDecision.status`, not hidden (FR-6.3).
 
@@ -86,7 +86,7 @@ async def precedent(
         domains: restrict results to these domains; `None` means all domains.
         tiers: restrict results to these tiers; `None` means both tiers.
         limit: maximum hits returned, after filtering.
-        include_dead: include superseded/not_promoted history (default: yes).
+        include_dead: include superseded/retired/not_promoted history (default: yes).
         compact_outcome_chars: outcome truncation length for the hydrated
             projection (`BinnacleConfig.compact_outcome_chars`).
 

@@ -148,7 +148,7 @@ CREATE TABLE transitions (
   action        TEXT NOT NULL,                 -- recorded|recommended|promoted|declined|discarded|
                                                -- superseded|partial_replacement_linked|
                                                -- supplement_linked|archived|reactivated|
-                                               -- conflict_accepted|...
+                                               -- conflict_accepted|retired|...
   actor         TEXT NOT NULL,                 -- "kind:id" (kind ∈ human|agent|engine)
   at            TIMESTAMPTZ NOT NULL DEFAULT now(),
   reason        TEXT,
@@ -218,7 +218,7 @@ I-3.
 
 Structural queries are recursive CTEs over `links` (supersession chains,
 supplement networks) — the same pattern as tradewind's session tree. When a
-decision is superseded or discarded, its open queue items auto-resolve as
+decision is superseded, discarded or retired, its open queue items auto-resolve as
 `voided` in the same transaction (FR-4.3); open items block archival (FR-3.4).
 
 Note: the CREATE TABLE order above is this section's narrative order; the

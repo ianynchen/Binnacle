@@ -229,6 +229,10 @@ class ReasonRequest(BaseModel):
     reason: str | None = None
 
 
+class RetireRequest(BaseModel):
+    reason: str
+
+
 def decision_write_router(
     binnacle: Binnacle, get_actor: Callable[..., Awaitable[Actor]]
 ) -> APIRouter:
@@ -284,6 +288,14 @@ def decision_write_router(
         actor: Annotated[Actor, Depends(get_actor)],
     ) -> None:
         await binnacle.discard(decision_id, actor=actor, reason=body.reason)
+
+    @router.post("/decisions/{decision_id}:retire")
+    async def retire_decision(
+        decision_id: UUID,
+        body: RetireRequest,
+        actor: Annotated[Actor, Depends(get_actor)],
+    ) -> None:
+        await binnacle.retire(decision_id, actor=actor, reason=body.reason)
 
     @router.post("/decisions/{decision_id}:reactivate")
     async def reactivate_decision(

@@ -110,7 +110,7 @@ wheels = [
 
 [[package]]
 name = "binnacle-core"
-version = "0.7.0"
+version = "0.8.0"
 source = { editable = "packages/binnacle-core" }
 dependencies = [
     { name = "pgvector" },
@@ -129,7 +129,7 @@ requires-dist = [
 
 [[package]]
 name = "binnacle-router"
-version = "0.3.0"
+version = "0.4.0"
 source = { editable = "packages/binnacle-router" }
 dependencies = [
     { name = "binnacle-core" },

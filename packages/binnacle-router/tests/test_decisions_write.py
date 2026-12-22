@@ -20,7 +20,14 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
-from binnacle_core import Actor, Decision, NewDecision
+from binnacle_core import (
+    Actor,
+    AuthorityViolation,
+    Decision,
+    DecisionNotFound,
+    InvalidTransition,
+    NewDecision,
+)
 
 NEW_DECISION = {
     "domain": "architecture",
@@ -284,3 +291,40 @@ def test_reactivate_does_not_shadow_or_get_shadowed_by_read_routes(
     assert response.status_code == 200
     client.reactivate.assert_awaited_once_with(decision_id, actor=human_actor)
     client.history.assert_not_awaited()
+
+
+def test_retire_passes_the_reason_and_resolved_actor(
+    http: TestClient, client: AsyncMock, human_actor: Actor
+) -> None:
+    decision_id = uuid4()
+    client.retire.return_value = None
+    response = http.post(
+        f"/binnacle/v1/decisions/{decision_id}:retire", json={"reason": "no longer applies"}
+    )
+    assert response.status_code == 200
+    client.retire.assert_awaited_once_with(
+        decision_id, actor=human_actor, reason="no longer applies"
+    )
+
+
+@pytest.mark.parametrize(
+    ("error", "status"),
+    [
+        (AuthorityViolation("retire requires a human actor"), 403),
+        (InvalidTransition("superseded", "retire", "only a current long-term"), 409),
+        (DecisionNotFound("x"), 404),
+        (ValueError("retire requires a reason"), 422),
+    ],
+)
+def test_retire_maps_core_errors_like_discard(
+    http: TestClient, client: AsyncMock, error: Exception, status: int
+) -> None:
+    client.retire.side_effect = error
+    response = http.post(f"/binnacle/v1/decisions/{uuid4()}:retire", json={"reason": "r"})
+    assert response.status_code == status
+
+
+def test_retire_without_a_reason_is_422(http: TestClient, client: AsyncMock) -> None:
+    response = http.post(f"/binnacle/v1/decisions/{uuid4()}:retire", json={})
+    assert response.status_code == 422
+    client.retire.assert_not_awaited()

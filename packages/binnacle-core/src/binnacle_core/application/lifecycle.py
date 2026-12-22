@@ -50,7 +50,7 @@ from binnacle_core.domain.models import (
 
 # ST statuses from which a decision may be superseded (03's exit matrix).
 _ST_SUPERSEDABLE = frozenset({"current", "not_promoted"})
-# LT has only current|superseded; only current may be superseded (FR-5.2a).
+# LT has current|superseded|retired; only current may be superseded (FR-5.2a).
 _LT_SUPERSEDABLE = frozenset({"current"})
 # ST statuses that are still "in play": eligible for the promotion gate
 # (promote/promote_refined/decline — recommend re-opens it for a declined
@@ -400,6 +400,36 @@ class LifecycleEngine:
                 raise AuthorityViolation(msg)
             await self._store.apply_transition(
                 tx, decision_id, "discarded", actor.as_str(), reason, None, "discarded"
+            )
+            await self._void_open_items(tx, decision_id, actor)
+
+    async def retire(self, decision_id: UUID, actor: Actor, reason: str) -> None:
+        """Take a long-term decision out of force with no replacement (FR-3.6).
+        Human only. Voids the decision's open queue items.
+
+        Raises:
+            DecisionNotFound: `decision_id` does not exist.
+            AuthorityViolation: `actor` is not a human.
+            ValueError: `reason` is blank.
+            InvalidTransition: the decision is short-term, or a long-term
+                decision that is not `current`.
+        """
+        peek = await self._store.get_decision(decision_id)
+        if peek is None:
+            raise DecisionNotFound(str(decision_id))
+        if actor.kind != "human":
+            msg = "retire requires a human actor"
+            raise AuthorityViolation(msg)
+        if not reason.strip():
+            msg = "retire requires a reason"
+            raise ValueError(msg)
+        async with self._store.transaction() as tx:
+            row = await self._lock_one(tx, decision_id)
+            if row.tier != "long_term" or row.status != "current":
+                msg = "only a current long-term decision can be retired"
+                raise InvalidTransition(row.status, "retire", msg)
+            await self._store.apply_transition(
+                tx, decision_id, "retired", actor.as_str(), reason, None, "retired"
             )
             await self._void_open_items(tx, decision_id, actor)
 

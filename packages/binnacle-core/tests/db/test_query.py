@@ -220,6 +220,22 @@ class TestDeadHistory:
 
         assert ids == {current}
 
+    async def test_a_retired_decision_is_dead_history(
+        self, store: PostgresStore, embedder: StubEmbedder, query_vector: list[float]
+    ) -> None:
+        current = await _seed(store, _decision(), _perturb(query_vector, 0))
+        retired = await _seed(store, _decision(), _perturb(query_vector, 1))
+        async with store.transaction() as tx:
+            await store.apply_transition(
+                tx, retired, "retired", HUMAN.as_str(), "no longer applies", None, "retired"
+            )
+
+        kept = await precedent(store, embedder, QUESTION, limit=10)
+        dropped = await precedent(store, embedder, QUESTION, limit=10, include_dead=False)
+
+        assert {current, retired} <= {h.decision.id for h in kept}
+        assert {h.decision.id for h in dropped} == {current}
+
 
 class TestArchivedDiscardedNeverReturned:
     """Archived/discarded are gone, not history -- excluded unconditionally,

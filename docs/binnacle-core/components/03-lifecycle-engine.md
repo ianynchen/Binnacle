@@ -35,8 +35,9 @@ Re-recommendation of an `archived` decision by ANY actor implicitly reactivates
 it (both transitions, one transaction) — recommending only feeds the gate, so
 ownership does not constrain it (FR-3.4).
 
-**long_term**: `current → superseded` (only by a long-term successor — FR-5.2a).
-Terminal: `superseded`. Never archived.
+**long_term**: `current → superseded` (only by a long-term successor — FR-5.2a);
+`current → retired` (human, with a reason, no replacement — FR-3.6).
+Terminal: `superseded`, `retired`. Never archived.
 
 Pendingness (recommendations, suggested links/supersedes) lives ONLY in `queue`
 rows — a pending item never changes any status (I-4).
@@ -55,6 +56,7 @@ recording's transaction. A relation kind added later follows the same rule.
 | promote_refined | human | as promote, but LT row = human-authored content, ≥1 sources each linked+`promoted`; transitions carry `refined: true` (FR-4.6); declared `supersedes`/`supplements`/`partially_supersedes` of the refined row execute in the same tx under supersede/supplement/partially_supersede rules (FR-1.4), a refusal rolls back all |
 | decline | human | source→`not_promoted` + queue resolve + transition with reason |
 | discard | recorder-of-own-ST or human | →`discarded` + transition (FR-3.3) + auto-`voided` resolution of open queue items |
+| retire | human (always), with a reason | long-term `current` only; →`retired` + transition with the reason (FR-3.6) + auto-`voided` resolution of open queue items |
 | supersede | actor; human AND long_term successor required if target is long_term (FR-5.2a) | link + target→`superseded` + transitions on both + auto-`voided` resolution of the target's open queue items |
 | partially_supersede | actor; human if target is long_term (no tier symmetry — FR-3.1a) | `PARTIALLY_SUPERSEDES` link carrying `part` + `partial_replacement_linked` transitions; NO status change, the target stays whatever it was (FR-3.1a). Refuses self-replacement, a whole-and-partial pair (either order of recording), and a mutual partial pair (FR-3.1b) |
 | supplement | actor; human if target is long_term | link + `supplement_linked` transitions; NO status change (FR-5.3) |

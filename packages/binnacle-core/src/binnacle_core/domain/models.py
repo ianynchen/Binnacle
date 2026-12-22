@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 ActorKind = Literal["human", "agent", "engine"]
 Tier = Literal["short_term", "long_term"]
 ShortStatus = Literal["current", "promoted", "not_promoted", "superseded", "discarded", "archived"]
-LongStatus = Literal["current", "superseded"]
+LongStatus = Literal["current", "superseded", "retired"]
 LinkKind = Literal[
     "SUPERSEDES", "PARTIALLY_SUPERSEDES", "SUPPLEMENTS", "PROMOTED_FROM", "CONFLICTS_WITH"
 ]
@@ -33,6 +33,7 @@ TransitionAction = Literal[
     "voided",
     "dismissed",
     "conflict_accepted",
+    "retired",
 ]
 
 
@@ -280,7 +281,7 @@ class CompactDecision:
 class PrecedentHit:
     """One precedent() result (docs/binnacle-core/components/04-query-and-assist.md
     "precedent()"): a compact projection paired with its k-NN cosine
-    similarity to the query. `decision.status` carries superseded/`not_promoted`
+    similarity to the query. `decision.status` carries superseded/retired/`not_promoted`
     history when `include_dead=True` (FR-6.3) — labeled via that field, not
     hidden; similarity is surfaced as-is, never silently thresholded.
     """

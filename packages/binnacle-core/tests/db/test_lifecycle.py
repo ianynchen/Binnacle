@@ -182,6 +182,8 @@ async def reach(
         if status == "superseded":
             successor = await engine.record_long_term(_nd(scenario="successor"), HUMAN)
             await engine.supersede(successor.decision_id, d.decision_id, HUMAN)
+        elif status == "retired":
+            await engine.retire(d.decision_id, HUMAN, "no longer applies")
         else:
             raise ValueError(f"unreachable long_term status: {status}")
     refetched = await store.get_decision(d.decision_id)
@@ -3029,3 +3031,125 @@ class TestResolveConflictRefinedDeclaredRelations:
         assert {a.decision_id, b.decision_id, x.decision_id, y.decision_id, z.decision_id} <= set(
             spy.first_lock_of_last_tx()
         )
+
+
+# ===========================================================================
+# retire — a human takes a long-term decision out of force, no replacement
+# ===========================================================================
+
+
+async def _transition_count(store: PostgresStore, decision_id: UUID) -> int:
+    return len((await store.history(decision_id)).transitions)
+
+
+class TestRetire:
+    async def test_a_human_retires_a_long_term_decision(
+        self, engine: LifecycleEngine, store: PostgresStore
+    ) -> None:
+        d = await reach(engine, store, "long_term", "current")
+        before = await store.history(d.decision_id)
+        await engine.retire(d.decision_id, HUMAN, "no longer applies")
+        after = await store.history(d.decision_id)
+        assert await _status(store, d.decision_id) == "retired"
+        assert len(after.transitions) == len(before.transitions) + 1
+        last = after.transitions[-1]
+        assert (last.action, last.actor, last.reason, last.new_status) == (
+            "retired",
+            HUMAN,
+            "no longer applies",
+            "retired",
+        )
+        assert await _snapshot(store, d.decision_id) == _content_snapshot(before.decision)
+        assert after.links == before.links
+        assert _fold(after.transitions) == "retired"
+
+    async def test_retire_refuses(self, engine: LifecycleEngine, store: PostgresStore) -> None:
+        from uuid import uuid4
+
+        lt = await reach(engine, store, "long_term", "current")
+        st = await reach(engine, store, "short_term", "current")
+        old = await reach(engine, store, "long_term", "superseded")
+        gone = await reach(engine, store, "long_term", "retired")
+        cases: list[tuple[UUID, Actor, str, type[BaseException]]] = [
+            (lt.decision_id, RECORDER, "why", AuthorityViolation),
+            (lt.decision_id, ENGINE_ACTOR, "why", AuthorityViolation),
+            (lt.decision_id, HUMAN, "  ", ValueError),
+            (st.decision_id, HUMAN, "why", InvalidTransition),
+            (old.decision_id, HUMAN, "why", InvalidTransition),
+            (gone.decision_id, HUMAN, "again", InvalidTransition),
+        ]
+        for decision_id, actor, reason, error in cases:
+            count = await _transition_count(store, decision_id)
+            with pytest.raises(error):
+                await engine.retire(decision_id, actor, reason)
+            assert await _transition_count(store, decision_id) == count
+        with pytest.raises(DecisionNotFound):
+            await engine.retire(uuid4(), HUMAN, "why")
+        assert await _status(store, lt.decision_id) == "current"
+
+    async def test_retire_voids_open_queue_items(
+        self, engine: LifecycleEngine, store: PostgresStore
+    ) -> None:
+        lt = await reach(engine, store, "long_term", "current")
+        other = await engine.record(_nd(scenario="other"), RECORDER)
+        async with store.transaction() as tx:
+            item_id = await store.enqueue(
+                tx, "link", lt.decision_id, other.decision_id, RECORDER, "maybe related", 0.5
+            )
+        assert item_id is not None
+        await engine.retire(lt.decision_id, HUMAN, "no longer applies")
+        with pytest.raises(ItemAlreadyResolved):
+            await engine.apply_item(item_id, HUMAN)
+        voided = {
+            t.payload["item_id"]
+            for t in (await store.history(lt.decision_id)).transitions
+            if t.action == "voided" and t.payload is not None
+        }
+        assert item_id in voided
+
+    async def test_a_retired_decision_is_out_of_the_default_reads(
+        self, engine: LifecycleEngine, store: PostgresStore
+    ) -> None:
+        d = await reach(engine, store, "long_term", "retired")
+        assert d.decision_id not in {i.id for i in (await store.relevant(domains=["eng"])).items}
+        page = await store.relevant(domains=["eng"], status=("retired",))
+        assert [i.id for i in page.items] == [d.decision_id]
+        got = await store.get_many([d.decision_id])
+        assert [x.status for x in got] == ["retired"]
+
+    async def test_a_retired_decision_is_no_supersede_target(
+        self, engine: LifecycleEngine, store: PostgresStore
+    ) -> None:
+        old = await reach(engine, store, "long_term", "retired")
+        new = await engine.record_long_term(_nd(scenario="successor"), HUMAN)
+        with pytest.raises(InvalidTransition):
+            await engine.supersede(new.decision_id, old.decision_id, HUMAN)
+        with pytest.raises(InvalidTransition):
+            await engine.record_long_term(
+                _nd(scenario="declares", supersedes=[old.decision_id]), HUMAN
+            )
+        assert (await store.history(old.decision_id)).successors == []
+        assert await _status(store, old.decision_id) == "retired"
+
+    @pytest.mark.parametrize("status", ["superseded", "retired"])
+    async def test_a_retired_decision_takes_status_neutral_links_like_a_superseded_one(
+        self, engine: LifecycleEngine, store: PostgresStore, status: str
+    ) -> None:
+        old = await reach(engine, store, "long_term", status)
+        new = await engine.record_long_term(_nd(scenario="later detail"), HUMAN)
+        await engine.supplement(new.decision_id, old.decision_id, HUMAN)
+        await engine.partially_supersede(new.decision_id, old.decision_id, "one ruling", HUMAN)
+        assert await _status(store, old.decision_id) == status
+        declared = await engine.record_long_term(
+            _nd(
+                scenario="declares",
+                supplements=[old.decision_id],
+                partially_supersedes=[_partial(old.decision_id)],
+            ),
+            HUMAN,
+        )
+        assert await _status(store, old.decision_id) == status
+        hist = await store.history(old.decision_id)
+        both = {new.decision_id, declared.decision_id}
+        assert {d.decision_id for d in hist.supplements} == both
+        assert {p.decision.decision_id for p in hist.partial_replacers} == both

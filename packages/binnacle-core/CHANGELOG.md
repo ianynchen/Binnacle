@@ -4,6 +4,20 @@ All notable changes to `binnacle-core` are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/) and
 [SemVer](https://semver.org/).
 
+## [0.8.0] - 2026-12-22
+
+### Added
+
+- `Binnacle.retire(decision_id, actor, reason)` (FR-3.6, ADR 0003): a human takes a
+  `current` long-term decision out of force with no replacement. New long-term
+  status `retired` and transition action `retired`; final, no act brings it back.
+  The act voids the decision's open queue items in the same transaction. Not a
+  human: `AuthorityViolation`; blank reason: `ValueError`; short-term or not
+  `current`: `InvalidTransition`. `supersede` and a declared `supersedes=` refuse a
+  retired target; `supplement`, `partially_supersede` and their declared forms
+  accept it (FR-3.1b). `precedent(include_dead=False)` drops a retired decision.
+  Router: `POST /decisions/{id}:retire` with body `{"reason": "..."}`.
+
 ## [0.7.0] - 2026-12-21
 
 ### Added

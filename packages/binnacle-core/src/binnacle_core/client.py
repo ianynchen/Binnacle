@@ -122,6 +122,11 @@ class Binnacle:
         """Discard a short-term decision (FR-3.3). See `LifecycleEngine.discard`."""
         await self._engine.discard(decision_id, actor, reason)
 
+    async def retire(self, decision_id: UUID, actor: Actor, reason: str) -> None:
+        """Retire a long-term decision, with no replacement (FR-3.6). See
+        `LifecycleEngine.retire`."""
+        await self._engine.retire(decision_id, actor, reason)
+
     async def supersede(self, new_id: UUID, old_id: UUID, actor: Actor) -> None:
         """Link `new_id` as superseding `old_id` (FR-5.2a). See
         `LifecycleEngine.supersede`."""
