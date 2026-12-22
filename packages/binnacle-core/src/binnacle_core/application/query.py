@@ -73,7 +73,7 @@ async def precedent(
 
     Archived/discarded decisions are never returned, regardless of
     `include_dead` (`store.knn` excludes them at the SQL join before this
-    function ever sees a candidate). Superseded/not_promoted history IS
+    function ever sees a candidate). Superseded/retired/not_promoted history IS
     returned by default (`include_dead=True`) -- labeled via
     `CompactDecision.status`, not hidden (FR-6.3).
 
