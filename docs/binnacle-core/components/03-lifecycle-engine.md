@@ -35,8 +35,9 @@ Re-recommendation of an `archived` decision by ANY actor implicitly reactivates
 it (both transitions, one transaction) — recommending only feeds the gate, so
 ownership does not constrain it (FR-3.4).
 
-**long_term**: `current → superseded` (only by a long-term successor — FR-5.2a).
-Terminal: `superseded`. Never archived.
+**long_term**: `current → superseded` (only by a long-term successor — FR-5.2a);
+`current → retired` (human, with a reason, no replacement — FR-3.6).
+Terminal: `superseded`, `retired`. Never archived.
 
 Pendingness (recommendations, suggested links/supersedes) lives ONLY in `queue`
 rows — a pending item never changes any status (I-4).

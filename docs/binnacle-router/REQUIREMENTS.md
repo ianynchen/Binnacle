@@ -77,7 +77,7 @@ terms:
 - **FR-2.2** Resource collections and items follow plain REST nouns
   (`/decisions`, `/queue`, `/domains`). An action that is neither a create
   nor a full resource replacement — `promote`, `decline`, `discard`,
-  `reactivate`, `recommend`, `deactivate`, and the three sweeps — is a verb
+  `retire`, `reactivate`, `recommend`, `deactivate`, and the three sweeps — is a verb
   suffixed onto its resource with a colon (`POST
   /queue/{item_id}:promote`, `POST /decisions/{decision_id}:discard`,
   `POST /sweeps:backfill_embeddings`), matching Google's custom-method
@@ -120,6 +120,7 @@ means the read (or, for sweeps, the write) is unattributed.
 | `POST /decisions/{decision_id}/relationships` | `supersede()` or `supplement()` | `kind` is closed to `SUPERSEDES`/`SUPPLEMENTS` in the request model — `PROMOTED_FROM` and `CONFLICTS_WITH` are never client-settable here. |
 | `POST /decisions/{decision_id}:recommend` | `recommend()` | Returns `{"item_id": ...}`. |
 | `POST /decisions/{decision_id}:discard` | `discard()` | Optional `reason` in the body. |
+| `POST /decisions/{decision_id}:retire` | `retire()` | Body `{"reason": "..."}`, required and not blank (`422` otherwise). Not a human: `403`; not a `current` long-term decision: `409`; unknown id: `404`. |
 | `POST /decisions/{decision_id}:reactivate` | `reactivate()` | No body. |
 
 **Queue** (`routes/queue.py`; `GET /queue` unattributed, the five actions actor-required):

@@ -215,13 +215,13 @@ is deliberately narrow:
 
 | long_term status | Legal exits |
 |---|---|
-| `current` | `superseded` (human, only by another long_term decision) |
-| `superseded` | terminal |
+| `current` | `superseded` (human, only by another long_term decision), `retired` (human, with a reason, no replacement) |
+| `superseded` / `retired` | terminal |
 
 `not_promoted` means "considered at the gate and declined, kept as signal";
 `discarded` means "not a real decision" (noise, malformed, duplicate) —
 distinct statuses (FR-3.3). `archived` and `not_promoted` are always
-revivable; `promoted`, `superseded`, and `discarded` are not.
+revivable; `promoted`, `superseded`, `retired`, and `discarded` are not.
 
 **Actors.** Every write-path verb takes an explicit `Actor(kind, id)`, where
 `kind ∈ {"human", "agent", "engine"}` — attestation, not authentication (see
