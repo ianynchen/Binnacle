@@ -299,7 +299,7 @@ def test_retire_passes_the_reason_and_resolved_actor(
     decision_id = uuid4()
     client.retire.return_value = None
     response = http.post(
-        f"/binnacle/v1/decisions/{decision_id}/retire", json={"reason": "no longer applies"}
+        f"/binnacle/v1/decisions/{decision_id}:retire", json={"reason": "no longer applies"}
     )
     assert response.status_code == 200
     client.retire.assert_awaited_once_with(
@@ -320,11 +320,11 @@ def test_retire_maps_core_errors_like_discard(
     http: TestClient, client: AsyncMock, error: Exception, status: int
 ) -> None:
     client.retire.side_effect = error
-    response = http.post(f"/binnacle/v1/decisions/{uuid4()}/retire", json={"reason": "r"})
+    response = http.post(f"/binnacle/v1/decisions/{uuid4()}:retire", json={"reason": "r"})
     assert response.status_code == status
 
 
 def test_retire_without_a_reason_is_422(http: TestClient, client: AsyncMock) -> None:
-    response = http.post(f"/binnacle/v1/decisions/{uuid4()}/retire", json={})
+    response = http.post(f"/binnacle/v1/decisions/{uuid4()}:retire", json={})
     assert response.status_code == 422
     client.retire.assert_not_awaited()

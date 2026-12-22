@@ -289,7 +289,7 @@ def decision_write_router(
     ) -> None:
         await binnacle.discard(decision_id, actor=actor, reason=body.reason)
 
-    @router.post("/decisions/{decision_id}/retire")
+    @router.post("/decisions/{decision_id}:retire")
     async def retire_decision(
         decision_id: UUID,
         body: RetireRequest,

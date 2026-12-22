@@ -3117,7 +3117,7 @@ class TestRetire:
         got = await store.get_many([d.decision_id])
         assert [x.status for x in got] == ["retired"]
 
-    async def test_a_retired_decision_is_no_relation_target(
+    async def test_a_retired_decision_is_no_supersede_target(
         self, engine: LifecycleEngine, store: PostgresStore
     ) -> None:
         old = await reach(engine, store, "long_term", "retired")
@@ -3140,3 +3140,16 @@ class TestRetire:
         await engine.supplement(new.decision_id, old.decision_id, HUMAN)
         await engine.partially_supersede(new.decision_id, old.decision_id, "one ruling", HUMAN)
         assert await _status(store, old.decision_id) == status
+        declared = await engine.record_long_term(
+            _nd(
+                scenario="declares",
+                supplements=[old.decision_id],
+                partially_supersedes=[_partial(old.decision_id)],
+            ),
+            HUMAN,
+        )
+        assert await _status(store, old.decision_id) == status
+        hist = await store.history(old.decision_id)
+        both = {new.decision_id, declared.decision_id}
+        assert {d.decision_id for d in hist.supplements} == both
+        assert {p.decision.decision_id for p in hist.partial_replacers} == both

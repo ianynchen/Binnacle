@@ -141,7 +141,7 @@ a short orientation:
 | Resource | Routes |
 |---|---|
 | Decisions (read) | `GET /decisions`, `GET /decisions/count`, `GET /decisions/by_source`, `POST /decisions:batch_get`, `GET /decisions/{id}/history` |
-| Decisions (write) | `POST /decisions`, `POST /decisions/long_term`, `POST /decisions:promote_refined`, `POST /decisions/{id}/relationships`, `POST /decisions/{id}:recommend`, `POST /decisions/{id}:discard`, `POST /decisions/{id}/retire`, `POST /decisions/{id}:reactivate` |
+| Decisions (write) | `POST /decisions`, `POST /decisions/long_term`, `POST /decisions:promote_refined`, `POST /decisions/{id}/relationships`, `POST /decisions/{id}:recommend`, `POST /decisions/{id}:discard`, `POST /decisions/{id}:retire`, `POST /decisions/{id}:reactivate` |
 | Queue | `GET /queue`, `POST /queue/{id}:promote`, `:decline`, `:apply`, `:dismiss`, `:resolve_conflict` |
 | Domain registry & dashboards | `GET /domains`, `POST /domains`, `PATCH /domains/{name}`, `GET /domains/summary`, `POST /domains/{name}:deactivate`, `GET /queue/summary` |
 | Feeds | `GET /changes`, `GET /precedent`, `GET /export` |
