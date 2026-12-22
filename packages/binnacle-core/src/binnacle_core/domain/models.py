@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 ActorKind = Literal["human", "agent", "engine"]
 Tier = Literal["short_term", "long_term"]
 ShortStatus = Literal["current", "promoted", "not_promoted", "superseded", "discarded", "archived"]
-LongStatus = Literal["current", "superseded"]
+LongStatus = Literal["current", "superseded", "retired"]
 LinkKind = Literal[
     "SUPERSEDES", "PARTIALLY_SUPERSEDES", "SUPPLEMENTS", "PROMOTED_FROM", "CONFLICTS_WITH"
 ]
@@ -33,6 +33,7 @@ TransitionAction = Literal[
     "voided",
     "dismissed",
     "conflict_accepted",
+    "retired",
 ]
 
 

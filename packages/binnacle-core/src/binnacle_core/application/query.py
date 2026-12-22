@@ -45,7 +45,7 @@ _OVERFETCH_CAP = 1024
 # Statuses `include_dead=False` drops. Archived/discarded are excluded
 # unconditionally by `store.knn` itself (its join to `decisions`), regardless
 # of `include_dead` -- they are never "dead history", they are gone.
-_DEAD_STATUSES = frozenset({"superseded", "not_promoted"})
+_DEAD_STATUSES = frozenset({"superseded", "not_promoted", "retired"})
 
 
 async def precedent(

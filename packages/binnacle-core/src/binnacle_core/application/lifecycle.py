@@ -403,6 +403,36 @@ class LifecycleEngine:
             )
             await self._void_open_items(tx, decision_id, actor)
 
+    async def retire(self, decision_id: UUID, actor: Actor, reason: str) -> None:
+        """Take a long-term decision out of force with no replacement (FR-3.6).
+        Human only. Voids the decision's open queue items.
+
+        Raises:
+            DecisionNotFound: `decision_id` does not exist.
+            AuthorityViolation: `actor` is not a human.
+            ValueError: `reason` is blank.
+            InvalidTransition: the decision is short-term, or a long-term
+                decision that is not `current`.
+        """
+        peek = await self._store.get_decision(decision_id)
+        if peek is None:
+            raise DecisionNotFound(str(decision_id))
+        if actor.kind != "human":
+            msg = "retire requires a human actor"
+            raise AuthorityViolation(msg)
+        if not reason.strip():
+            msg = "retire requires a reason"
+            raise ValueError(msg)
+        async with self._store.transaction() as tx:
+            row = await self._lock_one(tx, decision_id)
+            if row.tier != "long_term" or row.status != "current":
+                msg = "only a current long-term decision can be retired"
+                raise InvalidTransition(row.status, "retire", msg)
+            await self._store.apply_transition(
+                tx, decision_id, "retired", actor.as_str(), reason, None, "retired"
+            )
+            await self._void_open_items(tx, decision_id, actor)
+
     async def supersede(self, new_id: UUID, old_id: UUID, actor: Actor) -> None:
         """Link `new_id` as superseding `old_id` (FR-5.2a tier symmetry): ungated
         short-term ↔ short-term, but a long-term `old_id` requires a human actor
